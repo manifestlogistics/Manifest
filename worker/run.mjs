@@ -144,20 +144,45 @@ export async function main(env, deps) {
 
   /* 1. replies */
   if (deps.inbox) {
-    for (const m of await deps.inbox.unread()) {
+    /* Which mails to read. Preferred: every mail from the last few days that we have not handled yet, tracked in the
+       processed_mail table, so a reply is not lost if someone opens or reads it in the mailbox first (that marks it as read).
+       If that table is not set up yet (schema14.sql), fall back to unread mail only, exactly as before. */
+    let tracked = false;
+    const pendingMail = async () => {
+      if (!deps.inbox.recent) return deps.inbox.unread();
+      try {
+        let start = (await db.get('processed_mail?select=created_at&message_id=eq.__start__'))[0];
+        if (!start) { await db.post('processed_mail?on_conflict=message_id', { message_id: '__start__' }, 'resolution=ignore-duplicates,return=minimal'); start = { created_at: iso(now) }; }
+        const cutover = Date.parse(start.created_at) || now;
+        const all = await deps.inbox.recent();
+        const ids = all.map(x => x.messageId).filter(Boolean), done = new Set();
+        for (let i = 0; i < ids.length; i += 30) {
+          const chunk = ids.slice(i, i + 30).map(x => '"' + String(x).replace(/["\\,()]/g, '') + '"');
+          for (const r of (await db.get(`processed_mail?select=message_id&message_id=in.(${chunk.join(',')})`)) || []) done.add(r.message_id);
+        }
+        tracked = true;
+        // unread mail is always ours to handle; mail someone already opened is handled only if it arrived after tracking began
+        return all.filter(x => !(x.messageId && done.has(x.messageId)) && (!x.seen || (x.messageId && x.date && Date.parse(x.date) >= cutover)));
+      } catch (e) { log('mail tracking not set up yet (run schema14.sql), reading unread mail only'); return deps.inbox.unread(); }
+    };
+    const finish = async m => {
+      await deps.inbox.seen(m.uid);
+      if (tracked && m.messageId) { try { await db.post('processed_mail?on_conflict=message_id', { message_id: m.messageId }, 'resolution=ignore-duplicates,return=minimal'); } catch (e) { /* worst case it is looked at again once */ } }
+    };
+    for (const m of await pendingMail()) {
       try {
         const tag = tagFrom(m);
-        if (!tag) { await deps.inbox.seen(m.uid); continue; }
+        if (!tag) { await finish(m); continue; }
         const ship = (await db.get(`shipments?select=*&reply_token=like.${tag}*&limit=1`))[0];
-        if (!ship || ship.archived) { await deps.inbox.seen(m.uid); continue; }
+        if (!ship || ship.archived) { await finish(m); continue; }
         const t = ship.transporter_id ? await dir(ship) : null;
         const name = (t && t.name) || 'the transporter';
         if (isBounce(m)) {
           await addMsg(ship, 'warn', `Our email to ${name} could not be delivered. Please check their email address.`);
           await alertOwner(ship, 'bounce', 'bounce-' + (m.messageId || m.uid), `Manifest: email to ${name} bounced (${ship.ref})`, `Our update request for ${ship.ref} could not be delivered to ${name}. Please check the email address in Contacts.`);
-          stat.bounces++; await deps.inbox.seen(m.uid); continue;
+          stat.bounces++; await finish(m); continue;
         }
-        if (isAuto(m)) { await deps.inbox.seen(m.uid); continue; }
+        if (isAuto(m)) { await finish(m); continue; }
         const said = cleanReply(m.text);
         const status = classify(said);
         const locked = ['delivered', 'cancelled'].includes(ship.status);
@@ -173,7 +198,7 @@ export async function main(env, deps) {
           }
         }
         await db.patch(`shipments?id=eq.${ship.id}`, upd);
-        stat.replies++; await deps.inbox.seen(m.uid);
+        stat.replies++; await finish(m);
       } catch (e) { stat.errors++; log('reply error:', e.message); }
     }
   }

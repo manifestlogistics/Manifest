@@ -78,7 +78,7 @@ function fakeDb(tables) {
         const x = val(r, k); let ok;
         if (op === 'eq') ok = String(x) === v; else if (op === 'lt') ok = x != null && cmp(x, v) < 0; else if (op === 'lte') ok = x != null && cmp(x, v) <= 0;
         else if (op === 'like') ok = String(x).startsWith(v.replace(/\*$/, '')); else if (op === 'is') ok = (v === 'null' ? x == null : x != null);
-        else if (op === 'in') ok = v.slice(1, -1).split(',').includes(String(x)); else throw new Error('op ' + op);
+        else if (op === 'in') ok = v.slice(1, -1).split(',').map(y => y.replace(/^"|"$/g, '')).includes(String(x)); else throw new Error('op ' + op);
         return neg ? !ok : ok;
       });
     }
@@ -261,4 +261,35 @@ test('reply address is plain for non-Gmail mailboxes and tagged for Gmail', asyn
   const { replyTo } = await import('./lib.mjs');
   assert.equal(replyTo('updates@manifestlogistics.app', 'a1b2c3d4e5f6a7'), 'updates@manifestlogistics.app');
   assert.match(replyTo('x.y@gmail.com', 'a1b2c3d4e5f6a7'), /^x\.y\+.+@gmail\.com$/);
+});
+
+test('a reply that someone already opened in the mailbox is still handled, and never twice', async () => {
+  const db = fakeDb(world()); db.T.processed_mail = [{ message_id: '__start__', created_at: ago(24) }];
+  const mk = (uid, id, seen, hoursAgo, text) => ({ uid, messageId: id, seen, date: ago(hoursAgo), from: 'ali@transport.com', to: ['gm+bbbbbbbbbbbb@gmail.com'], cc: [], subject: 'Re: PO-2 [MF-bbbbbbbbbbbb]', text, headers: {} });
+  const mails = [
+    mk(1, '<a@x>', true, 2, 'Truck broke down, a day late.'),   // opened by a person, arrived after tracking began -> handle
+    mk(2, '<b@x>', true, 48, 'Old reply already handled before tracking.'), // opened, older than tracking -> leave alone
+    mk(3, '<c@x>', false, 1, 'Reached the port.'),               // unread -> handle
+  ];
+  db.T.processed_mail.push({ message_id: '<c@x>' });             // but this one was recorded as handled already
+  const seen = [];
+  const inbox = { unread: async () => { throw new Error('should not be used'); }, recent: async () => mails, seen: async uid => seen.push(uid) };
+  const env = { GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' };
+  await main(env, { db, now: NOW, inbox, mailer: { send: async () => {} }, log: () => {} });
+  const replies = db.T.messages.filter(m => m.kind === 'reply');
+  assert.equal(replies.length, 1); assert.match(replies[0].body, /a day late/);
+  assert.deepEqual(seen, [1]);
+  assert.ok(db.T.processed_mail.some(r => r.message_id === '<a@x>'));
+  // running again does not repeat it
+  await main(env, { db, now: NOW + 5 * 60e3, inbox, mailer: { send: async () => {} }, log: () => {} });
+  assert.equal(db.T.messages.filter(m => m.kind === 'reply').length, 1);
+});
+
+test('without the tracking table the worker still reads unread mail only', async () => {
+  const db = fakeDb(world()); const real = db.get;
+  db.get = async p => { if (p.startsWith('processed_mail')) throw new Error('GET processed_mail failed (404)'); return real(p); };
+  let usedUnread = false;
+  const inbox = { unread: async () => { usedUnread = true; return []; }, recent: async () => [], seen: async () => {} };
+  await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db, now: NOW, inbox, mailer: { send: async () => {} }, log: () => {} });
+  assert.ok(usedUnread);
 });
