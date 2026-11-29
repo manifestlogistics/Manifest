@@ -32,11 +32,16 @@ export function makeAI(env, f = globalThis.fetch) {
   if (!key) return null;
   return async function read({ ref, text, files = [] }) {
     const parts = [{ text: aiPrompt({ ref, text }) }, ...files.slice(0, 3).map(x => ({ inline_data: { mime_type: x.mime, data: x.data } }))];
-    const r = await f(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    const call = () => f(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } }),
     });
-    const t = await r.text();
+    // Google sometimes answers "high demand" (503) or "slow down" (429) for a moment, so try again a couple of times.
+    let r = await call(), t = await r.text();
+    for (const wait of (env.AI_RETRY_MS ? JSON.parse(env.AI_RETRY_MS) : [3000, 8000])) {
+      if (r.ok || ![429, 500, 503].includes(r.status)) break;
+      await new Promise(res => setTimeout(res, wait)); r = await call(); t = await r.text();
+    }
     if (!r.ok) throw new Error(`AI request failed (${r.status}): ${t.slice(0, 160)}`);
     const j = JSON.parse(t);
     const out = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;

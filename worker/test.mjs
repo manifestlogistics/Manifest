@@ -333,3 +333,13 @@ test('AI answers are cleaned, and the request goes to Gemini with the key in a h
   assert.equal(seen.o.headers['x-goog-api-key'], 'k'); assert.ok(!seen.url.includes('k=') );
   assert.match(seen.o.body, /inline_data/);
 });
+
+test('a busy Gemini (503) is retried before giving up', async () => {
+  const { makeAI } = await import('./ai.mjs');
+  let n = 0;
+  const f = async () => (++n < 3 ? { ok: false, status: 503, text: async () => 'busy' } : { ok: true, status: 200, text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"status":"delayed","confidence":0.9,"summary":"Late."}' }] } }] }) });
+  const out = await makeAI({ GEMINI_API_KEY: 'k', AI_RETRY_MS: '[1,1]' }, f)({ ref: 'X', text: 'late' });
+  assert.equal(out.status, 'delayed'); assert.equal(n, 3);
+  let m = 0; const g = async () => (++m, { ok: false, status: 400, text: async () => 'bad' });
+  await assert.rejects(makeAI({ GEMINI_API_KEY: 'k', AI_RETRY_MS: '[1,1]' }, g)({ ref: 'X', text: 'a' }), /400/); assert.equal(m, 1);
+});
