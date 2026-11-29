@@ -160,7 +160,7 @@ export async function main(env, deps) {
         const ids = all.map(x => x.messageId).filter(Boolean), done = new Set();
         for (let i = 0; i < ids.length; i += 30) {
           const chunk = ids.slice(i, i + 30).map(x => '"' + String(x).replace(/["\\,()]/g, '') + '"');
-          for (const r of (await db.get(`processed_mail?select=message_id&message_id=in.(${chunk.join(',')})`)) || []) done.add(r.message_id);
+          for (const r of (await db.get(`processed_mail?select=message_id&message_id=in.${encodeURIComponent('(' + chunk.join(',') + ')')}`)) || []) done.add(r.message_id);
         }
         tracked = true;
         // unread mail is always ours to handle; mail someone already opened is handled only if it arrived after tracking began
