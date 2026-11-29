@@ -4,6 +4,13 @@
 const isGmail = u => /@(gmail|googlemail)\.com$/i.test(String(u || ''));
 export const smtpHost = u => process.env.MAIL_SMTP_HOST || (isGmail(u) ? 'smtp.gmail.com' : 'smtp.privateemail.com');
 export const imapHost = u => process.env.MAIL_IMAP_HOST || (isGmail(u) ? 'imap.gmail.com' : 'imap.privateemail.com');
+
+const FILE_TYPES = /^(audio\/|image\/|application\/pdf$)/i;
+/** Voice notes, PDFs and photos attached to a reply (small ones only), ready to hand to the AI reader. */
+function filesOf(p, maxBytes = 6e6) {
+  return (p.attachments || []).filter(a => FILE_TYPES.test(a.contentType || '') && a.content && a.content.length <= maxBytes).slice(0, 3)
+    .map(a => ({ name: a.filename || '', mime: String(a.contentType).toLowerCase(), data: a.content.toString('base64') }));
+}
 export async function makeMailer(user, pass) {
   const nodemailer = (await import('nodemailer')).default;
   const t = nodemailer.createTransport({ host: smtpHost(user), port: 465, secure: true, auth: { user, pass } });
@@ -30,7 +37,7 @@ export async function makeInbox(user, pass) {
           uid, messageId: p.messageId || '', subject: p.subject || '',
           from: addrs(p.from).join(' '), to: addrs(p.to), cc: addrs(p.cc),
           text: p.text || (p.html ? String(p.html).replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ') : ''),
-          headers,
+          headers, files: filesOf(p),
         });
       }
       return out;
@@ -49,7 +56,7 @@ export async function makeInbox(user, pass) {
           uid, messageId: p.messageId || '', subject: p.subject || '', date: p.date ? p.date.toISOString() : '', seen: !!(msg.flags && msg.flags.has && msg.flags.has('\\Seen')),
           from: addrs(p.from).join(' '), to: addrs(p.to), cc: addrs(p.cc),
           text: p.text || (p.html ? String(p.html).replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ') : ''),
-          headers,
+          headers, files: filesOf(p),
         });
       }
       return out;

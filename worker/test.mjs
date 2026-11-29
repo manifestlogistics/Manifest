@@ -293,3 +293,43 @@ test('without the tracking table the worker still reads unread mail only', async
   await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db, now: NOW, inbox, mailer: { send: async () => {} }, log: () => {} });
   assert.ok(usedUnread);
 });
+
+test('AI reader: reads a voice note, counts the read, and falls back to keywords when unsure or failing', async () => {
+  const mk = (uid, id, text, files = []) => ({ uid, messageId: id, seen: false, date: ago(1), from: 'ali@transport.com', to: ['gm+bbbbbbbbbbbb@gmail.com'], cc: [], subject: 'Re: PO-2 [MF-bbbbbbbbbbbb]', text, headers: {}, files });
+  const env = { GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' };
+  const run = async (m, aiRead) => { const db = fakeDb(world()); db.T.processed_mail = []; const inbox = { unread: async () => [m], seen: async () => {} }; await main(env, { db, now: NOW, inbox, aiRead, mailer: { send: async () => {} }, log: () => {} }); return db; };
+  // voice note, no text: the AI hears 'customs' and the status follows it
+  let called = null;
+  let db = await run(mk(1, '<v@x>', '', [{ mime: 'audio/ogg', data: 'AAAA' }]), async a => { called = a; return { status: 'customs_hold', confidence: 0.9, summary: 'Held for customs exam at Karachi port.', eta: '', location: 'Karachi port', transcript: 'container is held for customs' }; });
+  assert.equal(called.files.length, 1);
+  assert.equal(db.T.shipments.find(s => s.id === 's2').status, 'customs_hold');
+  assert.ok(db.T.messages.some(m => m.kind === 'rep' && /AI read: Held for customs/.test(m.body)));
+  // low confidence: keyword rules decide
+  db = await run(mk(2, '<w@x>', 'Truck broke down, a day late.'), async () => ({ status: 'delivered', confidence: 0.3, summary: 'unsure', eta: '', location: '', transcript: '' }));
+  assert.equal(db.T.shipments.find(s => s.id === 's2').status, 'delayed');
+  // the AI errors out: nothing breaks, keyword rules decide
+  db = await run(mk(3, '<y@x>', 'Delivered this morning, signed.'), async () => { throw new Error('AI request failed (500)'); });
+  assert.equal(db.T.shipments.find(s => s.id === 's2').status, 'delivered');
+  // an unclear voice note changes nothing
+  db = await run(mk(4, '<z@x>', '', [{ mime: 'audio/ogg', data: 'AAAA' }]), async () => ({ status: 'unclear', confidence: 0.2, summary: '', eta: '', location: '', transcript: '' }));
+  // (the shipment is also due a check-in in this run, which sets it to 'pending'; the voice note itself changed nothing)
+  assert.equal(db.T.shipments.find(s => s.id === 's2').status, 'pending');
+  assert.ok(!db.T.messages.some(m => m.kind === 'rep' && /AI read/.test(m.body)));
+});
+
+test('AI answers are cleaned, and the request goes to Gemini with the key in a header', async () => {
+  const { cleanAI, makeAI, pickStatus } = await import('./ai.mjs');
+  assert.equal(cleanAI('not json'), null);
+  assert.equal(cleanAI({ status: 'hacked', confidence: 5 }).status, 'unclear');
+  assert.equal(cleanAI({ status: 'delayed', confidence: 5 }).confidence, 1);
+  assert.deepEqual(pickStatus({ status: 'delayed', confidence: 0.9 }, 'in_transit'), { status: 'delayed', by: 'ai' });
+  assert.deepEqual(pickStatus({ status: 'unclear', confidence: 0.9 }, 'in_transit'), { status: 'in_transit', by: 'rules' });
+  assert.equal(makeAI({}), null);
+  let seen;
+  const f = async (url, o) => { seen = { url, o }; return { ok: true, text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"status":"delivered","confidence":0.95,"summary":"Delivered."}' }] } }] }) }; };
+  const out = await makeAI({ GEMINI_API_KEY: 'k' }, f)({ ref: 'PO-1', text: 'delivered', files: [{ mime: 'application/pdf', data: 'QQ==' }] });
+  assert.equal(out.status, 'delivered');
+  assert.match(seen.url, /generativelanguage\.googleapis\.com\/v1beta\/models\/.+:generateContent$/);
+  assert.equal(seen.o.headers['x-goog-api-key'], 'k'); assert.ok(!seen.url.includes('k=') );
+  assert.match(seen.o.body, /inline_data/);
+});

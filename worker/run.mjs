@@ -1,5 +1,6 @@
 // Manifest worker. Runs every few minutes on GitHub Actions.
 // 1) read replies  2) flag silence  3) send due check-ins  4) forward support messages
+import { makeAI, pickStatus } from './ai.mjs';
 import { LIMITS, capOf, effPlan, HR, LABELS, buildCheckin, tagFrom, cleanReply, classify, isAuto, isBounce, isSilent, nextCheckin, agoText, validEmail, clean } from './lib.mjs';
 
 export function makeDb(url, key, f = globalThis.fetch) {
@@ -85,6 +86,7 @@ export async function main(env, deps) {
   const site = (env.SITE_URL || 'https://manifestlogistics.app').replace(/\/$/, '');
   const gmail = env.GMAIL_USER, admin = env.ADMIN_EMAIL || gmail;
   const log = deps.log || console.log;
+  const aiRead = deps.aiRead !== undefined ? deps.aiRead : makeAI(env); // null when no AI key is set
   const stat = { replies: 0, bounces: 0, silent: 0, sent: 0, tickets: 0, errors: 0 };
   const emails = {};
   const ownerEmail = async id => { if (!(id in emails)) { try { emails[id] = ((await db.user(id)) || {}).email || ''; } catch (e) { emails[id] = ''; } } return emails[id]; };
@@ -183,12 +185,25 @@ export async function main(env, deps) {
           stat.bounces++; await finish(m); continue;
         }
         if (isAuto(m)) { await finish(m); continue; }
-        const said = cleanReply(m.text);
-        const status = classify(said);
+        let said = cleanReply(m.text);
+        const files = Array.isArray(m.files) ? m.files : [];
+        /* AI reading: counts against the plan's AI reads. If it is off, out of allowance, fails or is unsure, the keyword rules decide. */
+        let ai = null;
+        if (aiRead && (said || files.length)) {
+          const gate = await spend(ship.owner, 'ai');
+          if (gate.ok) {
+            try { ai = await aiRead({ ref: ship.ref, text: said, files }); if (!ai) await unspend(ship.owner, 'ai', gate.src); }
+            catch (e) { await unspend(ship.owner, 'ai', gate.src); log('AI read failed, using keyword rules:', e.message); }
+          }
+        }
+        if (!said && ai && ai.transcript) said = ai.transcript;
+        const pick = pickStatus(ai, classify(said));
+        const status = pick.status;
         const locked = ['delivered', 'cancelled'].includes(ship.status);
-        await addMsg(ship, 'reply', `Reply: "${said || '(no text)'}"`, 'in');
+        await addMsg(ship, 'reply', `Reply: "${said || (files.length ? '(voice note or attachment)' : '(no text)')}"`, 'in');
+        if (ai && ai.summary) await addMsg(ship, 'rep', `AI read: ${ai.summary}${ai.eta ? ' ETA: ' + ai.eta + '.' : ''}${ai.location ? ' Location: ' + ai.location + '.' : ''}`);
         const upd = { last_reply: iso(now) };
-        if (!locked && said) {
+        if (!locked && (said || pick.by === 'ai')) {
           upd.status = status;
           if (status !== ship.status) {
             if (status === 'delayed' || status === 'customs_hold') {
