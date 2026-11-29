@@ -164,7 +164,11 @@ export async function main(env, deps) {
         }
         tracked = true;
         // unread mail is always ours to handle; mail someone already opened is handled only if it arrived after tracking began
-        return all.filter(x => !(x.messageId && done.has(x.messageId)) && (!x.seen || (x.messageId && x.date && Date.parse(x.date) >= cutover)));
+        const want = all.filter(x => !(x.messageId && done.has(x.messageId)) && (!x.seen || (x.messageId && x.date && Date.parse(x.date) >= cutover)));
+        if (!deps.inbox.load) return want; // (tests hand over whole mails)
+        const full = [];
+        for (const x of want.slice(0, 40)) { const m = await deps.inbox.load(x.uid); if (m) full.push({ ...m, seen: x.seen, date: x.date, messageId: m.messageId || x.messageId }); }
+        return full;
       } catch (e) { log('mail tracking not set up yet (run schema14.sql), reading unread mail only'); return deps.inbox.unread(); }
     };
     const finish = async m => {

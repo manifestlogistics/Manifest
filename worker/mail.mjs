@@ -42,24 +42,28 @@ export async function makeInbox(user, pass) {
       }
       return out;
     },
-    /** Every mail from the last few days, read or not, so a reply someone opened by hand is still handled. */
-    async recent(days = 3, max = 100) {
+    /** A light list of every mail from the last few days (id, read or not, date). The full mail is fetched only when needed, with load(). */
+    async recent(days = 3, max = 200) {
       const uids = ((await c.search({ since: new Date(Date.now() - days * 864e5) })) || []).slice(-max);
       const out = [];
-      for (const uid of uids) {
-        const msg = await c.fetchOne(uid, { source: true, flags: true }, { uid: true });
-        if (!msg || !msg.source) continue;
-        const p = await simpleParser(msg.source);
-        const addrs = v => (v ? [].concat(v).flatMap(x => x.value || []).map(a => a.address || '') : []);
-        const headers = {}; if (p.headers) for (const [k, v] of p.headers) headers[k] = typeof v === 'string' ? v : (v && v.text) || '';
-        out.push({
-          uid, messageId: p.messageId || '', subject: p.subject || '', date: p.date ? p.date.toISOString() : '', seen: !!(msg.flags && msg.flags.has && msg.flags.has('\\Seen')),
-          from: addrs(p.from).join(' '), to: addrs(p.to), cc: addrs(p.cc),
-          text: p.text || (p.html ? String(p.html).replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ') : ''),
-          headers, files: filesOf(p),
-        });
+      if (!uids.length) return out;
+      for await (const msg of c.fetch(uids, { envelope: true, flags: true, internalDate: true }, { uid: true })) {
+        out.push({ uid: msg.uid, messageId: (msg.envelope && msg.envelope.messageId) || '', seen: !!(msg.flags && msg.flags.has && msg.flags.has('\\Seen')), date: msg.internalDate ? new Date(msg.internalDate).toISOString() : '' });
       }
       return out;
+    },
+    async load(uid) {
+      const msg = await c.fetchOne(uid, { source: true }, { uid: true });
+      if (!msg || !msg.source) return null;
+      const p = await simpleParser(msg.source);
+      const addrs = v => (v ? [].concat(v).flatMap(x => x.value || []).map(a => a.address || '') : []);
+      const headers = {}; if (p.headers) for (const [k, v] of p.headers) headers[k] = typeof v === 'string' ? v : (v && v.text) || '';
+      return {
+        uid, messageId: p.messageId || '', subject: p.subject || '',
+        from: addrs(p.from).join(' '), to: addrs(p.to), cc: addrs(p.cc),
+        text: p.text || (p.html ? String(p.html).replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ') : ''),
+        headers, files: filesOf(p),
+      };
     },
     async seen(uid) { await c.messageFlagsAdd(uid, ['\\Seen'], { uid: true }); },
     async close() { lock.release(); await c.logout(); },
