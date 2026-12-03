@@ -1,52 +1,70 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#000000">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 400 400%27%3E%3Cpolygon points=%27200,50 330,125 200,200 70,125%27 fill=%27%23DCEAFF%27/%3E%3Cpolygon points=%2770,125 200,200 200,350 70,275%27 fill=%27%232F6BF0%27/%3E%3Cpolygon points=%27200,200 330,125 330,275 200,350%27 fill=%27%230F2A5E%27/%3E%3C/svg%3E"><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"><link rel="stylesheet" href="/assets/site.css?v=16"><title>Manifest | Track your shipment with zero effort</title><meta name="description" content="Manifest asks your transporters for updates on WhatsApp and email, logs every reply, and alerts you the moment something is late."></head><body>
-<header id="hd"></header>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 400 400%27%3E%3Cpolygon points=%27200,50 330,125 200,200 70,125%27 fill=%27%23DCEAFF%27/%3E%3Cpolygon points=%2770,125 200,200 200,350 70,275%27 fill=%27%232F6BF0%27/%3E%3Cpolygon points=%27200,200 330,125 330,275 200,350%27 fill=%27%230F2A5E%27/%3E%3C/svg%3E"><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"><link rel="stylesheet" href="/assets/site.css?v=16">
+<title>Manifest | Launching 1 January 2027</title>
+<meta name="description" content="Manifest asks your transporters for updates on WhatsApp and email, logs every reply, and alerts you the moment something is late. Launching 1 January 2027. Subscribe to hear first.">
+<meta property="og:title" content="Manifest | Freight, accounted for. Launching 1 January 2027"><meta property="og:description" content="Automatic shipment updates from your transporters, with alerts the moment something is late. Subscribe to hear when we launch."><meta property="og:type" content="website"><meta property="og:url" content="https://manifestlogistics.app/">
+<style>
+.pl-top{position:fixed;top:0;left:0;right:0;z-index:50;padding:1rem clamp(1.25rem,4vw,5rem);background:linear-gradient(#000 40%,rgba(0,0,0,0))}
+.pl-top .brand{pointer-events:none}
+.pl-eyebrow{display:inline-flex;align-items:center;gap:.5rem;align-self:flex-start;font-size:.75rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--g2);margin-bottom:1rem;text-shadow:0 1px 1rem rgba(0,0,0,.8)}
+.pl-eyebrow i{width:.5rem;height:.5rem;border-radius:50%;background:var(--g);box-shadow:0 0 .75rem var(--g)}
+.pl-form{display:flex;flex-direction:column;gap:.75rem;width:100%;max-width:26rem}
+.pl-form input[type=email]{width:100%;min-height:3.25rem;padding:0 1.25rem;border-radius:62.4375rem;border:1px solid #3F3F46;background:rgba(10,10,11,.85);color:#fff;font:500 1rem Inter,system-ui,sans-serif;outline:0;-webkit-appearance:none}
+.pl-form input[type=email]::placeholder{color:#8B8B94}
+.pl-form input[type=email]:focus{border-color:#fff}
+.hero .in .pl-form .pill{width:100%;min-width:0;align-self:stretch}
+.pl-form .pill[disabled]{opacity:.6;cursor:default}
+.pl-hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.pl-note{margin-top:.875rem;font-size:.8125rem;color:#A1A1AA;text-shadow:0 1px 1rem rgba(0,0,0,.8)}
+.pl-msg{margin-top:.875rem;font-size:.9375rem;font-weight:600;min-height:1.4em}
+.pl-msg.ok{color:var(--g2)}.pl-msg.er{color:#FCA5A5}
+.pl-days{display:inline-block;margin-top:1.75rem;padding:.5rem 1rem;border:1px solid #27272A;border-radius:62.4375rem;font-size:.8125rem;font-weight:600;color:#D4D4D8;background:rgba(10,10,11,.7);align-self:flex-start}
+.pl-foot{position:relative;z-index:3;padding:1.5rem clamp(1.25rem,4vw,5rem) 2rem;display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;justify-content:space-between;font-size:.8125rem;color:#71717A;background:#000;border-top:1px solid #18181B}
+.pl-foot a{color:#A1A1AA;text-decoration:none}.pl-foot a:hover{color:#fff}
+.hero.pl .in{max-width:44rem;margin:0 auto}
+.hero.pl .in .pill{align-self:stretch}
+@media(min-width:700px){.pl-form{flex-direction:row;max-width:34rem}.pl-form input[type=email]{flex:1 1 auto;width:auto;min-width:0}.hero .in .pl-form .pill{width:auto;min-width:9.5rem;max-width:12rem;flex:0 0 auto;align-self:stretch}}
+</style></head><body>
+<div class="pl-top"><a class="brand" href="/" tabindex="-1" aria-label="Manifest"><svg viewBox="0 0 400 400" aria-hidden="true"><g stroke-width="9" stroke-linejoin="round" stroke="#000"><polygon points="200,50 330,125 200,200 70,125" fill="#9CC2FF"/><polygon points="70,125 200,200 200,350 70,275" fill="#2F6BF0"/><polygon points="200,200 330,125 330,275 200,350" fill="#0F2A5E"/></g></svg>Manifest</a></div>
 <main>
-<section class="hero"><div class="hbg" aria-hidden="true"></div><canvas id="globe" aria-hidden="true"></canvas><div class="hshade" aria-hidden="true"></div><div class="in"><h1>Track your shipment with zero effort</h1><p class="sub">Put your shipment number and let Manifest do the rest.</p><a class="pill" href="/app/?start=1">Start now</a></div>
-</section>
-
-<section class="s" id="how"><div class="wrap">
-<div class="sec-h rv"><div class="eyebrow">How it works</div><h2>From booking to delivery in three effortless steps.</h2></div>
-<div class="steps">
-<div class="step rv"><b>1</b><h3>Add or forward your shipment</h3><p>Enter a container or truck number manually, or simply paste a shipping email. We extract everything automatically.</p></div>
-<div class="step rv"><b>2</b><h3>Manifest chases your transporters</h3><p>We automatically message your driver, broker, or shipping line on WhatsApp &amp; email in their preferred language. No app download required.</p></div>
-<div class="step rv"><b>3</b><h3>Get alerted only when needed</h3><p>Your dashboard updates in real time. If a container is held at customs or a transporter goes silent, Manifest alerts you immediately.</p></div></div>
-<div class="pipe rv" aria-label="Email or container added, then WhatsApp ping sent, then dashboard updated"><div class="ln"></div><div class="rail"><div class="dot"></div></div>
-<div class="node">Email / Container Added<small>Step 1</small></div><div class="node">WhatsApp Ping Sent<small>Step 2</small></div><div class="node">Dashboard Updated<small>Step 3</small></div></div>
+<section class="hero pl"><div class="hbg" aria-hidden="true"></div><canvas id="globe" aria-hidden="true"></canvas><div class="hshade" aria-hidden="true"></div><div class="in">
+<div class="pl-eyebrow"><i></i>Launching 1 January 2027</div>
+<h1>Freight, accounted for.</h1>
+<p class="sub">Manifest asks your transporters for updates on WhatsApp and email, logs every reply, and alerts you the moment something is late. Leave your email and we will tell you the day we open.</p>
+<form class="pl-form" id="sub" novalidate>
+<label class="pl-hp" aria-hidden="true">Leave this empty<input type="text" id="sub-hp" tabindex="-1" autocomplete="off"></label>
+<input type="email" id="sub-e" inputmode="email" autocomplete="email" placeholder="you@company.com" aria-label="Your email address" required>
+<button class="pill" id="sub-b" type="submit">Notify me</button>
+</form>
+<div class="pl-msg" id="sub-m" role="status" aria-live="polite"></div>
+<div class="pl-note">One email when we launch. No spam. Unsubscribe any time.</div>
+<div class="pl-days" id="days" hidden></div>
 </div></section>
-
-<section class="s"><div class="wrap">
-<div class="blade flip rv"><div class="txt"><div class="eyebrow">WhatsApp &amp; email automation</div><h2>Speak your transporter's language automatically.</h2><p>Set custom check-in schedules for local truck and ocean freight. Whether your transporter speaks English, Arabic, or Chinese, Manifest sends check-ins and logs every reply in one audit trail.</p></div>
-<div class="chat" aria-label="Animated example of a check-in and reply"><div class="ch-h"><i>M</i>Manifest check-in</div><div class="bub out">Hi, quick check on container MSKU 4821937. Where is it now?<small>10:02</small></div><div class="bub in">Customs cleared<small>10:09</small></div><div class="stp">✓ Status Updated</div></div></div>
-
-<div class="blade rv"><div class="txt"><div class="eyebrow">Exception &amp; delay alerts</div><h2>Catch customs holds and silent drivers before demurrage hits.</h2><p>Stop discovering delays when it is already too late. Manifest flags late shipments, customs holds, and unresponsive transporters on your dashboard and notifies your operations team right away.</p></div>
-<div class="panel feed"><div class="fh">Need your attention</div>
-<div class="al"><span class="pd r"></span><div class="t">Container MSKU 4821937<small>Held at customs</small><span class="bdg">Alert sent via WhatsApp</span></div><button class="rs" data-resolve>Resolve</button></div>
-<div class="al"><span class="pd a"></span><div class="t">Truck TRK-4471<small>Transporter silent for 26 hrs</small><span class="bdg">Auto-ping triggered</span></div><button class="rs" data-resolve>Resolve</button></div>
-<div class="al done"><span class="pd g"></span><div class="t">Bill of lading HLCU-90417<small>Delay resolved</small></div><span class="bdg" style="margin:0;color:#34D399;border-color:#12382c">Resolved</span></div></div></div>
-
-<div class="blade flip rv"><div class="txt"><div class="eyebrow">Sea and road, together</div><h2>Every container, truck, and document in one place.</h2><p>Switch effortlessly between table and kanban board views, store bills of lading and commercial invoices alongside each shipment, and see which supplier runs late most often.</p></div>
-<div class="win"><div class="wbar"><i></i><i></i><i></i></div><div class="tg" id="tg"><button data-m="sea" class="on">Sea Freight</button><button data-m="truck">Local Trucks</button></div><div id="kb"></div></div></div>
-</div></section>
-
-<section class="s"><div class="wrap">
-<div class="sec-h rv"><h2>Replace spreadsheet chaos with calm control</h2></div>
-<div class="cmp rv"><div class="old"><h3>The Old Way</h3><p>Chasing drivers on personal WhatsApp, losing updates in email threads, outdated Excel sheets, and surprise port detention fees.</p></div>
-<div class="new"><h3>The Manifest Way</h3><p>Scheduled automated check-ins, instant delay alerts, verified timestamps, and a single source of truth for your entire team.</p></div></div>
-<div class="stack"><span class="pd r"></span><span>⚠️ Container MSKU 4821937 held at transport, silent for 24h</span></div>
-</div></section>
-
-<section class="s" id="pricing"><div class="wrap">
-<div class="sec-h rv"><div class="eyebrow">Pricing</div><h2>Simple, transparent pricing that pays for itself with one saved delay.</h2></div>
-<div id="pricing-grid"></div>
-<div class="ent"><div><b>Enterprise: Custom pricing (starting $499/mo)</b><p>Need unlimited shipments, 10+ team seats, custom WhatsApp pools, or dedicated onboarding?</p></div><a class="pill ghost" href="mailto:support@manifestlogistics.app?subject=Talk%20to%20sales">Talk to sales</a></div>
-<div class="faq"><h3>Questions</h3>
-<details><summary>What counts as an active shipment?</summary><p>Only shipments currently in transit. Delivered shipments free up your limit automatically.</p></details>
-<details><summary>Do my transporters need to install the app?</summary><p>No, they reply directly on WhatsApp or email.</p></details>
-<details><summary>What happens if I run out of WhatsApp messages?</summary><p>Email updates continue automatically, and you can top up extra WhatsApp packs anytime.</p></details></div>
-<div class="frame rv" aria-label="Preview of the Manifest dashboard"><div class="wbar"><i></i><i></i><i></i></div><div class="fb"><aside><b>Manifest</b><span>Dashboard</span><span>Shipments</span><span>History</span><span>Contacts</span><span>Settings</span></aside><main><div class="kp"><div>Active<b>12</b></div><div>Need attention<b>2</b></div><div>Delivered this month<b>31</b></div></div>
-<div class="tb"><div><span>Shipment</span><span>Route</span><span>Status</span></div><div><span>MSKU 4821937</span><span>Karachi → Rotterdam</span><span class="tg2 bad">Held at customs</span></div><div><span>TRK-4471</span><span>Karachi → Lahore</span><span class="tg2 wn">No reply 26h</span></div><div><span>HLXU 6092274</span><span>Singapore → Karachi</span><span class="tg2 ok">Delivered</span></div></div></main></div></div>
-</div></section>
-
-<section class="final"><div class="wrap"><h2>Ready to put your freight follow-ups on autopilot?</h2><p>Start with 5 shipments free. Set up your first automated check-in in under 2 minutes.</p><a class="pill" href="/app/?start=1">Create account →</a></div></section>
-</main><footer id="ft"></footer><script src="/assets/site.js?v=16"></script><script src="/assets/globe.js?v=16" defer></script></body></html>
+</main>
+<footer class="pl-foot"><span>&copy; 2026 Manifest</span><span><a href="/info/?p=privacy">Privacy</a> &nbsp;&middot;&nbsp; <a href="/info/?p=terms">Terms</a> &nbsp;&middot;&nbsp; <a href="mailto:support@manifestlogistics.app">support@manifestlogistics.app</a></span></footer>
+<script>
+(function(){
+var SB_URL='https://ohrixskulpuqifnbbaxl.supabase.co',SB_KEY='sb_publishable_GLesO6o8yG9QXfELQl1lUg_1sKfI40c';
+var f=document.getElementById('sub'),em=document.getElementById('sub-e'),b=document.getElementById('sub-b'),m=document.getElementById('sub-m'),hp=document.getElementById('sub-hp');
+function say(t,c){m.textContent=t;m.className='pl-msg '+(c||'')}
+f.addEventListener('submit',function(e){
+ e.preventDefault();
+ var v=em.value.trim();
+ if(hp.value){say('You are on the list. Thank you.','ok');return}              // a bot filled the hidden box: pretend, save nothing
+ if(!/^[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]{2,}$/.test(v)){say('Please enter a valid email address.','er');em.focus();return}
+ b.disabled=true;b.textContent='Saving...';say('');
+ var h={'Content-Type':'application/json',apikey:SB_KEY};if(/^eyJ/.test(SB_KEY))h.Authorization='Bearer '+SB_KEY;
+ fetch(SB_URL+'/rest/v1/rpc/subscribe',{method:'POST',headers:h,body:JSON.stringify({p_email:v,p_source:(new URLSearchParams(location.search).get('src')||'site').slice(0,40)})})
+ .then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})})
+ .then(function(x){
+  if(x.ok&&x.j&&x.j.ok){f.style.display='none';document.querySelector('.pl-note').style.display='none';say('You are on the list. We will email you on launch day.','ok')}
+  else if(x.ok&&x.j&&x.j.error==='invalid'){say('Please enter a valid email address.','er');b.disabled=false;b.textContent='Notify me'}
+  else throw 0})
+ .catch(function(){say('Could not save that just now. Please try again in a minute, or email support@manifestlogistics.app.','er');b.disabled=false;b.textContent='Notify me'});
+});
+// days to go until midnight on 1 January 2027 (Pakistan time, UTC+5)
+var d=document.getElementById('days'),left=Math.ceil((Date.UTC(2026,11,31,19,0,0)-Date.now())/864e5);
+if(left>0){d.textContent=left===1?'1 day to go':left+' days to go';d.hidden=false}
+})();
+</script>
+<script src="/assets/globe.js?v=16" defer></script></body></html>
