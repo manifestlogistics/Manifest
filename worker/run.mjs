@@ -78,6 +78,30 @@ export async function processInvites({ db, sendMail, gmail, site, log = console.
   }
   return out;
 }
+/** The launch email. Sends nothing before the launch time. Each subscriber gets it once; unsubscribed people never do. */
+export function launchEmail({ site, token }) {
+  const url = `${site}/app/?src=launch`, un = `${site}/unsubscribe/?t=${token}`;
+  const text = `Hi,\n\nManifest is open today.\n\nManifest emails your transporters for updates on your shipments, reads their replies, and alerts you the moment something is late. You can start free, with no card needed.\n\nStart here: ${url}\n\nIf you have a question, just reply to this email.\n\nThe Manifest team\n\nYou are getting this because you asked to be told when we launch. Unsubscribe: ${un}`;
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.55;color:#0F172A;max-width:520px"><p>Hi,</p><p><b>Manifest is open today.</b></p><p>Manifest emails your transporters for updates on your shipments, reads their replies, and alerts you the moment something is late. You can start free, with no card needed.</p><p><a href="${url}" style="display:inline-block;background:#000;color:#fff;text-decoration:none;padding:12px 24px;border-radius:999px;font-weight:600">Open Manifest</a></p><p>If you have a question, just reply to this email.</p><p>The Manifest team</p><p style="font-size:12px;color:#64748B">You are getting this because you asked to be told when we launch. <a href="${un}" style="color:#64748B">Unsubscribe</a></p></div>`;
+  return { subject: 'Manifest is open', text, html, un };
+}
+
+export async function processLaunch({ db, sendMail, gmail, site, now, launchAt, batch = 30, log = console.log }) {
+  const out = { sent: 0, errors: 0, waiting: false };
+  if (!(now >= launchAt)) { out.waiting = true; return out; }
+  let rows = [];
+  try { rows = await db.get(`subscribers?select=id,email,unsub_token&launch_sent_at=is.null&unsubscribed_at=is.null&order=id.asc&limit=${batch}`); } catch (e) { return out; }
+  if (!Array.isArray(rows)) return out;
+  for (const r of rows) {
+    try {
+      const m = launchEmail({ site, token: r.unsub_token });
+      await sendMail({ from: { name: 'Manifest', address: gmail }, to: r.email, subject: m.subject, text: m.text, html: m.html, headers: { 'List-Unsubscribe': `<${m.un}>` } });
+      await db.patch(`subscribers?id=eq.${r.id}`, { launch_sent_at: new Date(now).toISOString() });
+      out.sent++;
+    } catch (e) { out.errors++; log('launch email failed:', e.message); }
+  }
+  return out;
+}
 const inList = ids => '(' + ids.join(',') + ')';
 
 export async function main(env, deps) {
@@ -143,6 +167,7 @@ export async function main(env, deps) {
 
   /* 0b. team invitations */
   try { const t = await processInvites({ db, sendMail, gmail, site, log }); stat.errors += t.errors; } catch (e) { /* never block the rest */ }
+  try { const l = await processLaunch({ db, sendMail, gmail, site, now, launchAt: Date.parse(env.LAUNCH_AT || '2026-12-31T19:00:00Z'), log }); stat.errors += l.errors; if (l.sent) log('launch emails sent:', l.sent); } catch (e) { /* never block the rest */ }
 
   /* 1. replies */
   if (deps.inbox) {

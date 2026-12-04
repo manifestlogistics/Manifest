@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classify, cleanReply, tagFrom, buildCheckin, isSilent, replyTo, silenceHours, isAuto, isBounce } from './lib.mjs';
-import { main, processDeletions, deletionEmail, processInvites, inviteEmail } from './run.mjs';
+import { main, processDeletions, deletionEmail, processInvites, inviteEmail, processLaunch, launchEmail } from './run.mjs';
 import { effPlan, capOf, LIMITS } from './lib.mjs';
 
 test('classify reads simple replies', () => {
@@ -255,6 +255,26 @@ test('team invitations are emailed once and marked sent', async () => {
   assert.match(sent[0].text, /https:\/\/s\.app\/app\//);
   assert.deepEqual(patched[0][1], { emailed: true });
   assert.match(inviteEmail({ role: 'viewer', to: 'a@b.c', site: 's' }).text, /view only/);
+});
+
+test('launch email waits for launch time, sends once each, skips unsubscribed, and keeps going after a failure', async () => {
+  const LAUNCH = Date.parse('2026-12-31T19:00:00Z');
+  const gets = [], patched = [], sent = [];
+  const rows = [{ id: 1, email: 'a@x.com', unsub_token: '11111111-1111-1111-1111-111111111111' }, { id: 2, email: 'bad@x.com', unsub_token: '22222222-2222-2222-2222-222222222222' }, { id: 3, email: 'c@x.com', unsub_token: '33333333-3333-3333-3333-333333333333' }];
+  const db = { get: async p => { gets.push(p); return rows; }, patch: async (p, b) => { patched.push([p, b]); } };
+  const sendMail = async m => { if (m.to === 'bad@x.com') throw new Error('smtp'); sent.push(m); };
+  // before launch: nothing is read or sent
+  let r = await processLaunch({ db, sendMail, gmail: 'g@x.com', site: 'https://s.app', now: LAUNCH - 1, launchAt: LAUNCH, log: () => {} });
+  assert.deepEqual([r.sent, r.waiting, gets.length, sent.length], [0, true, 0, 0]);
+  // at launch: query skips already-sent and unsubscribed, one failure does not stop the rest
+  r = await processLaunch({ db, sendMail, gmail: 'g@x.com', site: 'https://s.app', now: LAUNCH, launchAt: LAUNCH, batch: 30, log: () => {} });
+  assert.match(gets[0], /launch_sent_at=is\.null/); assert.match(gets[0], /unsubscribed_at=is\.null/); assert.match(gets[0], /limit=30/);
+  assert.deepEqual([r.sent, r.errors], [2, 1]);
+  assert.deepEqual(sent.map(m => m.to), ['a@x.com', 'c@x.com']);
+  assert.deepEqual(patched.map(x => x[0]), ['subscribers?id=eq.1', 'subscribers?id=eq.3']); // the failed one stays unsent for the next run
+  assert.match(sent[0].text, /https:\/\/s\.app\/unsubscribe\/\?t=11111111-1111-1111-1111-111111111111/);
+  assert.match(sent[0].headers['List-Unsubscribe'], /unsubscribe\/\?t=1111/);
+  assert.match(launchEmail({ site: 's', token: 'x' }).html, /Open Manifest/);
 });
 
 test('reply address is plain for non-Gmail mailboxes and tagged for Gmail', async () => {
