@@ -233,7 +233,7 @@ test('if the limits tables are not set up yet, sending still works', async () =>
 
 test('email is unlimited, and an expired unpaid trial falls back to Starter', () => {
   assert.ok(capOf('starter', 'email') >= 1e8);
-  assert.deepEqual([LIMITS.starter.ai, LIMITS.growth.ai, LIMITS.pro.ai, LIMITS.growth.wa, LIMITS.pro.wa], [6, 250, 1500, 500, 2500]);
+  assert.deepEqual([LIMITS.starter.ai, LIMITS.growth.ai, LIMITS.pro.ai, LIMITS.growth.wa, LIMITS.pro.wa], [10, 250, 1500, 500, 2500]);
   const now = Date.parse('2026-11-20T00:00:00Z'), iso = h => new Date(now + h * 3600e3).toISOString();
   assert.equal(effPlan(null, now), 'starter');
   assert.equal(effPlan({ plan: 'growth', trial_ends: iso(10), paid: false }, now), 'growth');
