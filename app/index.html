@@ -1079,7 +1079,7 @@ function docsExtra(s,can){const x=(S.vault||[]).filter(d=>d.sid===s.id);
 function openAddDoc(sid){if(blocked())return;V.nd={file:null};
  const ships=active().slice().sort((a,b)=>(b.created||0)-(a.created||0)),today=new Date().toISOString().slice(0,10);
  openModal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>Add a document</h2><button class="icon-btn" aria-label="Close" onclick="closeModal()">${icon('x')}</button></div>
- <div class="field"><label>File</label><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">Choose file<input type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,.doc,.docx,.xls,.xlsx" onchange="ndPick(this.files[0]);this.value=''"></label><label class="btn" style="cursor:pointer">Take photo<input type="file" hidden accept="image/*" capture="environment" onchange="ndPick(this.files[0]);this.value=''"></label></div><div id="nd-fn" class="xs mute" style="margin-top:6px">No file chosen. PDF, photo, Word or Excel, up to 15 MB.</div></div>
+ <div class="field"><label>File</label><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">Choose file<input type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,.doc,.docx,.xls,.xlsx" onchange="ndPick(this.files[0]);this.value=''"></label><label class="btn" style="cursor:pointer">Take photo<input type="file" hidden accept="image/*" capture="environment" onchange="ndPick(this.files[0]);this.value=''"></label></div><div id="nd-fn" class="xs mute" style="margin-top:6px">No file chosen. PDF, photo, Word or Excel, up to 15 MB.</div><button class="btn" type="button" id="nd-ai" hidden style="margin-top:10px" onclick="ndAI()">Fill in with AI</button><div id="nd-aim" class="xs mute" style="margin-top:6px" role="status"></div></div>
  <div class="field"><label for="nd-s">Shipment number</label><select id="nd-s"><option value="">Not linked to a shipment</option>${ships.map(s=>`<option value="${s.id}" ${s.id===sid?'selected':''}>${esc(s.ref)}${ident(s)?' · '+esc(ident(s)):''}</option>`).join('')}</select></div>
  <div class="field"><label for="nd-t">Document type</label><select id="nd-t">${DTYPES.map(t=>`<option>${t}</option>`).join('')}</select></div>
  <div class="row2"><div class="field"><label for="nd-n">Document number</label><input id="nd-n" type="text" maxlength="60" placeholder="Like BL or invoice number" autocomplete="off"></div><div class="field"><label for="nd-d">Document date</label><input id="nd-d" type="date" value="${today}"></div></div>
@@ -1088,7 +1088,27 @@ function openAddDoc(sid){if(blocked())return;V.nd={file:null};
 function ndPick(f){if(!f)return;const er=$('#nd-err');
  if(!(/\.(pdf|png|jpe?g|webp|heic|docx?|xlsx?)$/i.test(f.name)||/^image\//.test(f.type))){er.textContent='Please choose a PDF, photo, Word or Excel file.';return}
  if(f.size>15*1024*1024){er.textContent='That file is over 15 MB. Please choose a smaller one.';return}
- er.textContent='';V.nd.file=f;$('#nd-fn').textContent=f.name+' · '+fmtB(f.size)}
+ er.textContent='';V.nd.file=f;$('#nd-fn').textContent=f.name+' · '+fmtB(f.size);
+ const can=!!ndMime(f)&&f.size<=6*1024*1024;$('#nd-ai').hidden=!can;$('#nd-ai').textContent='Fill in with AI';$('#nd-ai').disabled=false;$('#nd-aim').textContent=can?'AI reads the file and fills in the type, number and date. It uses 1 of your AI reads.':f.size>6*1024*1024?'This file is too big for AI reading (6 MB limit). Please type the details.':'AI can read PDFs and photos. For this file, please type the details.'}
+const ndMime=f=>{const n=(f.name||'').toLowerCase(),t=(f.type||'').toLowerCase();if(/pdf/.test(t)||/\.pdf$/.test(n))return'application/pdf';if(/^image\/(png|jpeg|webp|heic|heif)$/.test(t))return t;if(/\.png$/.test(n))return'image/png';if(/\.jpe?g$/.test(n))return'image/jpeg';if(/\.webp$/.test(n))return'image/webp';if(/\.heic$/.test(n))return'image/heic';return''};
+const b64of=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=()=>no(new Error('Could not read that file.'));r.readAsDataURL(f)});
+async function ndAI(){const f=V.nd&&V.nd.file,b=$('#nd-ai'),m=$('#nd-aim');if(!f||blocked())return;
+ b.disabled=true;b.textContent='Reading…';m.textContent='';
+ try{
+  const data=await b64of(f);
+  const r=await fetch(SB_URL+'/functions/v1/extract-doc',{method:'POST',headers:await sbAuthH({'Content-Type':'application/json'}),body:JSON.stringify({owner:WSID(),mime:ndMime(f),data})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error||'The AI could not read that file. Please type the details.');
+  if(j.type&&DTYPES.includes(j.type))$('#nd-t').value=j.type;
+  if(j.number)$('#nd-n').value=j.number;
+  if(j.date)$('#nd-d').value=j.date;
+  if(j.ref&&!$('#nd-s').value){const k=String(j.ref).toLowerCase(),sh=S.shipments.find(x=>!x.deletedAt&&String(x.ref||'').toLowerCase()===k);if(sh)$('#nd-s').value=String(sh.id)}
+  const got=[j.type,j.number,j.date].filter(Boolean).length;
+  m.textContent=got?'Filled in by AI. Please check it before you save.':'The AI could not find clear details in this file. Please type them.';
+  b.textContent='Fill in again'
+ }catch(e){m.textContent=e.message||'The AI could not read that file. Please type the details.';b.textContent='Fill in with AI'}
+ b.disabled=false}
+
 async function saveNewDoc(){const er=$('#nd-err'),b=$('#nd-b'),f=V.nd&&V.nd.file;
  if(!f){er.textContent='Please choose a file first.';return}
  if(docUsed()+f.size>docCap()){er.textContent='You have used all your storage. Remove a file or upgrade your plan.';return}
