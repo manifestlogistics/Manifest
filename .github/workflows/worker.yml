@@ -32,4 +32,5 @@ jobs:
           ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          LAUNCH_AT: ${{ vars.LAUNCH_AT }}
           SITE_URL: https://manifestlogistics.app
