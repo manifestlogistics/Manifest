@@ -17,7 +17,7 @@
 .pl-hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 .pl-note{margin-top:.875rem;font-size:.8125rem;color:#A1A1AA;text-shadow:0 1px 1rem rgba(0,0,0,.8)}
 .pl-msg{margin-top:.875rem;font-size:.9375rem;font-weight:600;min-height:1.4em}
-.pl-msg.ok{color:var(--g2)}.pl-msg.er{color:#FCA5A5}
+.pl-msg.ok{color:var(--g2)}.hero.pl .pl-msg{background:none!important;border:0;padding:0;margin-top:1rem;font-size:clamp(1.05rem,4.6vw,1.5rem);font-weight:500;letter-spacing:-.01em}.hero.pl .pl-msg.ok{color:#fff;font-size:clamp(1.25rem,5.6vw,2rem);font-weight:600}.pl-msg.er{color:#FCA5A5}
 .pl-days{display:inline-block;margin-top:1.75rem;padding:.5rem 1rem;border:1px solid #27272A;border-radius:62.4375rem;font-size:.8125rem;font-weight:600;color:#D4D4D8;background:rgba(10,10,11,.7);align-self:flex-start}
 .pl-foot{position:relative;z-index:3;padding:1.5rem clamp(1.25rem,4vw,5rem) 2rem;display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;justify-content:space-between;font-size:.8125rem;color:#71717A;background:#000;border-top:1px solid #18181B}
 .pl-foot a{color:#A1A1AA;text-decoration:none}.pl-foot a:hover{color:#fff}
@@ -46,14 +46,14 @@ function say(t,c){m.textContent=t;m.className='pl-msg '+(c||'')}
 f.addEventListener('submit',function(e){
  e.preventDefault();
  var v=em.value.trim();
- if(hp.value){say('You are on the list. Thank you.','ok');return}              // a bot filled the hidden box: pretend, save nothing
+ if(hp.value){say('We will email you on launch day.','ok');return}              // a bot filled the hidden box: pretend, save nothing
  if(!/^[^@\s,;<>"]+@[^@\s,;<>"]+\.[^@\s,;<>"]{2,}$/.test(v)){say('Please enter a valid email address.','er');em.focus();return}
  b.disabled=true;b.textContent='Saving...';say('');
  var h={'Content-Type':'application/json',apikey:SB_KEY};if(/^eyJ/.test(SB_KEY))h.Authorization='Bearer '+SB_KEY;
  fetch(SB_URL+'/rest/v1/rpc/subscribe',{method:'POST',headers:h,body:JSON.stringify({p_email:v,p_source:(new URLSearchParams(location.search).get('src')||'site').slice(0,40)})})
  .then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})})
  .then(function(x){
-  if(x.ok&&x.j&&x.j.ok){f.style.display='none';say('You are on the list. We will email you on launch day.','ok')}
+  if(x.ok&&x.j&&x.j.ok){f.style.display='none';say('We will email you on launch day.','ok')}
   else if(x.ok&&x.j&&x.j.error==='invalid'){say('Please enter a valid email address.','er');b.disabled=false;b.textContent='Notify me'}
   else throw 0})
  .catch(function(){say('Could not save that just now. Please try again in a minute, or email support@manifestlogistics.app.','er');b.disabled=false;b.textContent='Notify me'});
