@@ -117,7 +117,7 @@ export function agoText(ms) { const h = Math.round(ms / HR); return h < 48 ? `${
 /** What each plan may send per calendar month. Email is unlimited (cost is tiny). Keep in step with CAPS in app/index.html. */
 const NO_LIMIT = 100000000;
 export const LIMITS = {
-  starter:    { email: NO_LIMIT, wa: 0,    ai: 6 },
+  starter:    { email: NO_LIMIT, wa: 0,    ai: 10 },
   growth:     { email: NO_LIMIT, wa: 500,  ai: 250 },
   pro:        { email: NO_LIMIT, wa: 2500, ai: 1500 },
   enterprise: { email: NO_LIMIT, wa: NO_LIMIT, ai: NO_LIMIT },

@@ -549,12 +549,12 @@ function fdate(ts){return new Date(ts).toLocaleDateString(undefined,{day:'numeri
 /* ============ state ============ */
 const KEY='manifest_v2';
 const PLANS={
- starter:{name:'Starter',amt:0,price:'$0',per:'/mo',who:'For independent importers',limit:5,seats:1,wa:false,domain:false,feat:['5 active shipments at once','1 user','Unlimited email check-ins','6 AI email reads / mo','In-app delay alerts & board view','22+ messaging languages']},
- growth:{name:'Growth',amt:69,price:'$69',per:'/mo',who:'For solo logistics coordinators',limit:100,seats:1,wa:true,domain:true,feat:['100 active shipments at once','1 user','500 WhatsApp check-ins / mo','250 AI email & PDF reads / mo','5 GB document storage','Integrations (coming soon)','Send from your own email']},
+ starter:{name:'Starter',amt:0,price:'$0',per:'/mo',who:'For independent importers',limit:5,seats:1,wa:false,domain:false,feat:['5 active shipments at once','1 user','Unlimited email check-ins','10 AI email reads / mo','In-app delay alerts & board view','22+ messaging languages']},
+ growth:{name:'Growth',amt:69,price:'$69',per:'/mo',who:'For solo logistics coordinators',limit:100,seats:1,wa:true,domain:true,feat:['100 active shipments at once','1 user','500 WhatsApp check-ins / mo','250 AI email & PDF reads / mo','5 GB document storage','Send from your own email']},
  pro:{name:'Pro / Fleet',amt:149,price:'$149',per:'/mo',who:'For multi-user operations teams',limit:500,seats:10,wa:true,domain:true,api:true,feat:['500 active shipments at once','10 team members (role-based)','2,500 WhatsApp check-ins / mo','1,500 AI email & PDF reads / mo','25 GB document storage','Priority 8h support','Everything in Growth']},
- enterprise:{name:'Enterprise',amt:499,price:'Custom',per:'From $499/mo',who:'Big fleets and freight agents',limit:Infinity,seats:999,wa:true,domain:true,api:true,feat:['Unlimited shipments','Integrations built for you','Guaranteed reply times','Your own WhatsApp line','Different access for each person','Your own account manager']}
+ enterprise:{name:'Enterprise',amt:499,price:'Custom',per:'From $499/mo',who:'Big fleets and freight agents',limit:Infinity,seats:999,wa:true,domain:true,api:true,feat:['Unlimited shipments','Guaranteed reply times','Your own WhatsApp line','Different access for each person','Your own account manager']}
 };
-const CAPS={starter:{email:Infinity,wa:0,ai:6},growth:{email:Infinity,wa:500,ai:250},pro:{email:Infinity,wa:2500,ai:1500},enterprise:null};
+const CAPS={starter:{email:Infinity,wa:0,ai:10},growth:{email:Infinity,wa:500,ai:250},pro:{email:Infinity,wa:2500,ai:1500},enterprise:null};
 const PACKS=[{id:'wa500',kind:'wa',n:500,usd:15,name:'500 WhatsApp check-ins'},{id:'wa2000',kind:'wa',n:2000,usd:50,name:'2,000 WhatsApp check-ins'},{id:'ai500',kind:'ai',n:500,usd:5,name:'500 AI reads'}];
 const UK={email:'Email check-ins',wa:'WhatsApp check-ins',ai:'AI email & PDF reads'};
 let U={ok:null,t:0,email:0,wa:0,ai:0,packs:{}};
@@ -1642,8 +1642,7 @@ const ARTICLES=[
  ['How WhatsApp messages work','On the Growth plan and higher we message your transporters on WhatsApp from Manifest\'s own number, so there is nothing for you to connect. We take care of getting the message wording approved by WhatsApp. If a transporter does not use WhatsApp, we ask by email instead.'],
  ['Change or cancel your plan','Go to Settings, then Plan and billing. Pick a new plan to switch, or tap Cancel subscription. You keep your plan until the end of the month you have paid for, and you can change your mind before then.'],
  ['Fix a wrong status','If a reply was misread, open the shipment and use Change the status yourself. We keep a note of the change, with your name on it.'],
- ['Archive, delete and bring back','Archive hides finished shipments from your main list. Deleted shipments wait in History, then Trash, for 30 days, and you can bring them back until then.'],
- ['Connect other apps','Go to Settings, then Integrations. Tap Connect on the app you use, like Google Sheets or Slack. Needs the Pro / Fleet plan or higher.']];
+ ['Archive, delete and bring back','Archive hides finished shipments from your main list. Deleted shipments wait in History, then Trash, for 30 days, and you can bring them back until then.']];
 function openHelp(){
  const sla=SLA[plan().name];
  openModal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>Help center</h2><button class="icon-btn" aria-label="Close" onclick="closeModal()">${icon('x')}</button></div>
