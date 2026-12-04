@@ -44,6 +44,14 @@
 (function(){
 var SB_URL='https://ohrixskulpuqifnbbaxl.supabase.co',SB_KEY='sb_publishable_GLesO6o8yG9QXfELQl1lUg_1sKfI40c';
 var f=document.getElementById('sub'),em=document.getElementById('sub-e'),b=document.getElementById('sub-b'),m=document.getElementById('sub-m'),hp=document.getElementById('sub-hp');
+// private visit counter: one anonymous random id per browser, counted once per day per link source
+(function(){try{
+ if(/bot|crawl|spider|preview|facebookexternalhit|slurp|headless/i.test(navigator.userAgent||''))return;
+ var id=localStorage.getItem('mf_v');if(!id){id=(crypto.randomUUID?crypto.randomUUID():String(Math.random()).slice(2)+Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g,'');localStorage.setItem('mf_v',id)}
+ var day=new Date().toISOString().slice(0,10),k='mf_h'+day;if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1');
+ var src=(new URLSearchParams(location.search).get('src')||'site').slice(0,30);
+ fetch(SB_URL+'/rest/v1/rpc/hit',{method:'POST',headers:{'Content-Type':'application/json',apikey:SB_KEY},body:JSON.stringify({p_src:src,p_visitor:id,p_page:'home'}),keepalive:true}).catch(function(){});
+}catch(e){}})();
 function say(t,c){m.textContent=t;m.className='pl-msg '+(c||'')}
 f.addEventListener('submit',function(e){
  e.preventDefault();
