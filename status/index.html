@@ -1,0 +1,48 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Status | Manifest</title><meta name="description" content="Live status of Manifest: website, app, and email check-ins.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 400'%3E%3Cpolygon points='200,50 330,125 200,200 70,125' fill='%23D4E4FF'/%3E%3Cpolygon points='70,125 200,200 200,350 70,275' fill='%232563EB'/%3E%3Cpolygon points='330,125 200,200 200,350 330,275' fill='%231E3A8A'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#000;--card:#0B0B0D;--line:#1F1F23;--tx:#fff;--mu:#A1A1AA;--g:#34D399;--a:#FBBF24;--r:#F87171;--n:#71717A}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--tx);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.w{max-width:40rem;margin:0 auto;padding:1.25rem 1.25rem 3rem}
+.top{display:flex;align-items:center;gap:.6rem;padding:.5rem 0 2rem}.top a{color:#fff;text-decoration:none;font-weight:700;letter-spacing:.2em;font-size:.9rem}
+h1{font-size:clamp(1.6rem,6vw,2.25rem);font-weight:600;letter-spacing:-.03em;margin:0 0 .5rem}
+.sum{display:inline-flex;align-items:center;gap:.5rem;padding:.4rem .85rem;border:1px solid var(--line);border-radius:999px;font-size:.9rem;margin:0 0 1.5rem}
+.d{width:.6rem;height:.6rem;border-radius:50%;background:var(--n);flex:none}.ok .d{background:var(--g)}.warn .d{background:var(--a)}.bad .d{background:var(--r)}
+.row{display:flex;justify-content:space-between;gap:1rem;align-items:flex-start;padding:1rem 1.1rem;background:var(--card);border:1px solid var(--line);border-radius:1rem;margin:0 0 .75rem}
+.row b{display:block;font-weight:600}.row small{display:block;color:var(--mu);margin-top:.2rem;line-height:1.45}
+.st{display:inline-flex;align-items:center;gap:.45rem;font-size:.875rem;white-space:nowrap;padding-top:.1rem}
+.mu{color:var(--mu);font-size:.8125rem;margin-top:1.25rem;line-height:1.5}.mu a{color:var(--mu)}
+</style></head><body><div class="w">
+<div class="top"><a href="/">MANIFEST</a></div>
+<h1>System status</h1>
+<div class="sum" id="sum"><i class="d"></i><span>Checking…</span></div>
+<div id="rows"></div>
+<p class="mu" id="chk"></p>
+<p class="mu">Problems? Email <a href="mailto:support@manifestlogistics.app">support@manifestlogistics.app</a>. This page checks live each time you open it.</p>
+</div>
+<script>
+(function(){
+var SB_URL='https://ohrixskulpuqifnbbaxl.supabase.co',SB_KEY='sb_publishable_GLesO6o8yG9QXfELQl1lUg_1sKfI40c';
+var L={ok:['Operational','ok'],warn:['Delayed','warn'],bad:['Not responding','bad'],soon:['Coming soon','']};
+function esc(v){return String(v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function ago(ms){var m=Math.round(ms/60000);if(m<1)return'less than a minute ago';if(m<60)return m+' min ago';var h=Math.floor(m/60);return h<48?h+' h ago':Math.floor(h/24)+' days ago'}
+function show(items){
+ var worst=items.reduce(function(a,i){return i.s==='bad'?'bad':(i.s==='warn'&&a!=='bad'?'warn':a)},'ok');
+ var s=document.getElementById('sum');s.className='sum '+worst;
+ s.lastChild.textContent=worst==='ok'?'All systems working':worst==='warn'?'Some things are slower than usual':'We are having a problem';
+ document.getElementById('rows').innerHTML=items.map(function(i){var l=L[i.s];return'<div class="row"><div><b>'+esc(i.n)+'</b><small>'+esc(i.d)+'</small></div><span class="st '+l[1]+'"><i class="d"></i>'+l[0]+'</span></div>'}).join('');
+ document.getElementById('chk').textContent='Checked '+new Date().toLocaleString()}
+var t0=Date.now();
+fetch(SB_URL+'/rest/v1/rpc/public_status',{method:'POST',headers:{'Content-Type':'application/json',apikey:SB_KEY},body:'{}'})
+.then(function(r){if(!r.ok)throw 0;return r.json()})
+.then(function(j){
+ var w=j&&j.worker?Date.parse(j.worker):0,now=j&&j.now?Date.parse(j.now):Date.now(),age=w?now-w:Infinity,ws,wd;
+ if(!w){ws='warn';wd='No run recorded yet.'}
+ else if(age<=20*60000){ws='ok';wd='Last ran '+ago(age)+'.'}
+ else if(age<=90*60000){ws='warn';wd='Last ran '+ago(age)+'. Check-ins and reply reading may be slower than usual.'}
+ else{ws='bad';wd='Last ran '+ago(age)+'. We are looking into it.'}
+ show([{n:'Website',s:'ok',d:'You are looking at it.'},{n:'App and database',s:'ok',d:'Sign in, shipments and documents. Responded in '+(Date.now()-t0)+' ms.'},{n:'Email check-ins and reply reading',s:ws,d:wd},{n:'WhatsApp check-ins',s:'soon',d:'Launching after WhatsApp approval. Email check-ins work now.'}])})
+.catch(function(){show([{n:'Website',s:'ok',d:'You are looking at it.'},{n:'App and database',s:'bad',d:'We could not reach the database just now.'},{n:'Email check-ins and reply reading',s:'warn',d:'Status unknown while the database is unreachable.'},{n:'WhatsApp check-ins',s:'soon',d:'Launching after WhatsApp approval. Email check-ins work now.'}])});
+})();
+</script></body></html>

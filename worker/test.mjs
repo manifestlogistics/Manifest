@@ -277,6 +277,18 @@ test('launch email waits for launch time, sends once each, skips unsubscribed, a
   assert.match(launchEmail({ site: 's', token: 'x' }).html, /Open Manifest/);
 });
 
+test('worker leaves a heartbeat for the status page, and a heartbeat failure never breaks a run', async () => {
+  const ENV = { GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' };
+  const inbox = { unread: async () => [], seen: async () => {} };
+  const db = fakeDb(world());
+  await main(ENV, { db, now: NOW, inbox, mailer: { send: async () => {} }, aiRead: null, log: () => {} });
+  const hb = db.calls.find(c => c[0] === 'POST' && c[1] === 'system_status');
+  assert.ok(hb); assert.equal(hb[2].key, 'worker'); assert.equal(hb[2].ts, new Date(NOW).toISOString());
+  const bad = fakeDb(world()); const orig = bad.post; bad.post = async (p, ...r) => { if (p.startsWith('system_status')) throw new Error('down'); return orig(p, ...r); };
+  const stat = await main(ENV, { db: bad, now: NOW, inbox, mailer: { send: async () => {} }, aiRead: null, log: () => {} });
+  assert.ok(stat);
+});
+
 test('reply address is plain for non-Gmail mailboxes and tagged for Gmail', async () => {
   const { replyTo } = await import('./lib.mjs');
   assert.equal(replyTo('updates@manifestlogistics.app', 'a1b2c3d4e5f6a7'), 'updates@manifestlogistics.app');

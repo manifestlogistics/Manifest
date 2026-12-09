@@ -300,6 +300,8 @@ export async function main(env, deps) {
     }
   } catch (e) { stat.errors++; log('ticket step failed:', e.message); }
 
+  // heartbeat for the public status page: proves the worker is alive and when it last ran
+  try { await db.post('system_status?on_conflict=key', { key: 'worker', ts: new Date(now).toISOString(), errors: stat.errors }, 'resolution=merge-duplicates,return=minimal'); } catch (e) { /* the status page just shows an older time */ }
   log('done', JSON.stringify(stat));
   return stat;
 }
