@@ -1,0 +1,28 @@
+name: WhatsApp templates
+# Run by hand: submits the check-in message to Meta in every language, or shows where each one stands.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'submit = send to Meta for approval, status = see where each one stands'
+        type: choice
+        options: [status, submit]
+        default: status
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Run
+        working-directory: worker
+        run: node wa-templates.mjs "${{ inputs.action }}"
+        env:
+          WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          WHATSAPP_WABA_ID: ${{ vars.WHATSAPP_WABA_ID }}
+          WHATSAPP_PHONE_ID: ${{ vars.WHATSAPP_PHONE_ID }}

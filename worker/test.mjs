@@ -375,3 +375,93 @@ test('a busy Gemini (503) is retried before giving up', async () => {
   let m = 0; const g = async () => (++m, { ok: false, status: 400, text: async () => 'bad' });
   await assert.rejects(makeAI({ GEMINI_API_KEY: 'k', AI_RETRY_MS: '[1,1]' }, g)({ ref: 'X', text: 'a' }), /400/); assert.equal(m, 1);
 });
+
+/* ---- WhatsApp ---- */
+import { makeWA, bodyFor, normPhone, WA_LANG } from './wa.mjs';
+const waWorld = (plan = 'growth') => {
+  const w = world();
+  w.billing = [{ owner: 'u1', plan, paid: true, trial_ends: null }];
+  w.transporters = [{ id: 't1', name: 'Ali Transport', email: 'ali@transport.com', phone: '+92 300 1234567', language: 'Urdu' }, { id: 't2', name: 'Bo', email: '', phone: '+44 7700 900123', language: 'Zulu' }];
+  w.shipments = [
+    { id: 's1', owner: 'u1', ref: 'PO-1', transporter_id: 't1', channel: 'both', status: 'pending', freq_hours: 12, archived: false, reply_token: 'aaaaaaaaaaaa1111', last_checkin: ago(5), last_reply: null, next_checkin: ago(1), data: { mode: 'import', containerId: 'MSKU1' } },
+    { id: 's2', owner: 'u1', ref: 'PO-2', transporter_id: 't2', channel: 'both', status: 'pending', freq_hours: 12, archived: false, reply_token: 'bbbbbbbbbbbb2222', last_checkin: ago(5), last_reply: null, next_checkin: ago(1), data: {} },
+  ];
+  w.tickets = []; w.wa_sent = []; w.wa_inbox = [];
+  return w;
+};
+const fakeWA = (fail) => { const sent = []; return { sent, sendCheckin: async a => { sent.push(a); if (fail && fail(a)) throw new Error(fail(a)); return 'wamid.' + sent.length; }, media: async id => ({ mime: 'audio/ogg', data: 'QQ==' }) }; };
+const noMail = { send: async () => {} };
+
+test('WhatsApp check-in goes out in the transporter\'s language, is remembered, and email still goes too', async () => {
+  const db = fakeDb(waWorld()), mails = [], wa = fakeWA();
+  const st = await main({ GMAIL_USER: 'gm@gmail.com' }, { db, now: NOW, mailer: { send: async m => mails.push(m) }, wa, log: () => {} });
+  assert.equal(wa.sent.length, 2); assert.equal(st.wa, 2);
+  assert.deepEqual(wa.sent[0], { to: '923001234567', lang: 'ur', vars: ['Ali Transport', 'PO-1', 'MSKU1'], tag: 'aaaaaaaaaaaa' });
+  assert.equal(wa.sent[1].lang, 'en'); assert.equal(wa.sent[1].to, '447700900123'); // unknown language goes out in English
+  assert.equal(mails.length, 1); // only the transporter with an email gets the email as well
+  assert.deepEqual(db.T.wa_sent.map(x => [x.shipment_id, x.phone]), [['s1', '923001234567'], ['s2', '447700900123']]);
+  assert.ok(db.T.messages.some(m => m.channel === 'whatsapp' && m.kind === 'sent' && /WhatsApp to Ali/.test(m.body)));
+  assert.ok(db.T.shipments.every(s => s.last_checkin === new Date(NOW).toISOString()));
+});
+test('WhatsApp is skipped on Starter, and when the shipment is email-only', async () => {
+  const wa = fakeWA(); const w = waWorld('starter');
+  await main({ GMAIL_USER: 'gm@gmail.com' }, { db: fakeDb(w), now: NOW, mailer: noMail, wa, log: () => {} });
+  assert.equal(wa.sent.length, 0);
+  const w2 = waWorld(); w2.shipments.forEach(s => { s.channel = 'email'; });
+  await main({ GMAIL_USER: 'gm@gmail.com' }, { db: fakeDb(w2), now: NOW, mailer: noMail, wa, log: () => {} });
+  assert.equal(wa.sent.length, 0);
+});
+test('a language without an approved template falls back to English; a real failure is not counted as sent', async () => {
+  const wa = fakeWA(a => a.lang === 'ur' ? '(132001) Template name does not exist in the translation' : (a.to === '447700900123' ? 'blocked' : ''));
+  const db = fakeDb(waWorld());
+  const st = await main({ GMAIL_USER: 'gm@gmail.com' }, { db, now: NOW, mailer: noMail, wa, log: () => {} });
+  assert.deepEqual(wa.sent.map(x => x.lang), ['ur', 'en', 'en']);
+  assert.equal(db.T.wa_sent.length, 1); assert.equal(st.errors, 1);
+  assert.equal(db.T.shipments.find(s => s.id === 's2').next_checkin, ago(1)); // still due, will be tried again
+});
+test('a button tap sets the status straight away and warns the owner; a text reply is matched by phone number', async () => {
+  const w = waWorld(); w.wa_sent = [{ id: 'x', shipment_id: 's2', phone: '447700900123', created_at: ago(2) }];
+  w.wa_inbox = [
+    { id: 'i1', wamid: 'w1', phone: '923001234567', kind: 'button', body: 'Delayed', payload: 's:delayed:aaaaaaaaaaaa', media_id: '', created_at: ago(0.1), handled_at: null },
+    { id: 'i2', wamid: 'w2', phone: '447700900123', kind: 'text', body: 'Delivered this morning, signed.', payload: '', media_id: '', created_at: ago(0.1), handled_at: null },
+    { id: 'i3', wamid: 'w3', phone: '15550000000', kind: 'text', body: 'who is this', payload: '', media_id: '', created_at: ago(0.1), handled_at: null },
+  ];
+  w.shipments.forEach(s => { s.next_checkin = ago(-50); });
+  const db = fakeDb(w), mails = [];
+  await main({ GMAIL_USER: 'gm@gmail.com' }, { db, now: NOW, mailer: { send: async m => mails.push(m) }, wa: fakeWA(), log: () => {} });
+  assert.equal(db.T.shipments.find(s => s.id === 's1').status, 'delayed');
+  assert.equal(db.T.shipments.find(s => s.id === 's2').status, 'delivered');
+  assert.ok(db.T.messages.some(m => m.shipment_id === 's1' && m.channel === 'whatsapp' && m.direction === 'in' && m.body === 'Reply: "Delayed"'));
+  assert.ok(mails.some(m => /PO-1 is delayed/.test(m.subject)));
+  assert.ok(db.T.wa_inbox.every(x => x.handled_at)); // unknown sender is ignored but closed
+});
+test('a voice note on WhatsApp is downloaded and handed to the AI reader', async () => {
+  const w = waWorld(); w.wa_sent = [{ id: 'x', shipment_id: 's1', phone: '923001234567', created_at: ago(2) }];
+  w.wa_inbox = [{ id: 'i1', wamid: 'w1', phone: '923001234567', kind: 'audio', body: '', payload: '', media_id: 'm1', mime: 'audio/ogg', created_at: ago(0.1), handled_at: null }];
+  w.shipments.forEach(s => { s.next_checkin = ago(-50); });
+  const seen = []; const db = fakeDb(w);
+  await main({ GMAIL_USER: 'gm@gmail.com' }, { db, now: NOW, mailer: noMail, wa: fakeWA(), aiRead: async a => { seen.push(a); return { status: 'customs_hold', confidence: 0.9, summary: 'At the port', transcript: 'we are at the port' }; }, log: () => {} });
+  assert.equal(seen.length, 1); assert.equal(seen[0].files[0].mime, 'audio/ogg');
+  assert.equal(db.T.shipments.find(s => s.id === 's1').status, 'customs_hold');
+});
+test('without the WhatsApp tables the rest of the run is not harmed', async () => {
+  const db = fakeDb(world()); const get = db.get;
+  db.get = async p => { if (p.startsWith('wa_inbox')) throw new Error('GET wa_inbox failed (404)'); return get(p); };
+  const st = await main({ GMAIL_USER: 'gm@gmail.com' }, { db, now: NOW, mailer: noMail, log: () => {} });
+  assert.equal(st.errors, 0);
+});
+test('Meta client: sends the template with button payloads, reads errors, and prepares every language', async () => {
+  const calls = [];
+  const f = async (u, o) => { calls.push([String(u), o]); return new Response(JSON.stringify(String(u).includes('/messages') && !String(u).includes('message_templates') ? { messages: [{ id: 'wamid.X' }] } : { error: { message: 'bad' } }), { status: String(u).includes('message_templates') ? 400 : 200 }); };
+  const wa = makeWA({ token: 'T', phoneId: 'P1', wabaId: 'W1', fetch: f });
+  assert.equal(await wa.sendCheckin({ to: '923001234567', lang: 'zh', vars: ['A\nB', 'PO', ''], tag: 'abc123abc123' }), 'wamid.X');
+  const [url, o] = calls[0]; const b = JSON.parse(o.body);
+  assert.match(url, /\/P1\/messages$/); assert.equal(o.headers.Authorization, 'Bearer T');
+  assert.equal(b.template.language.code, 'zh_CN'); assert.equal(b.template.name, 'manifest_checkin');
+  assert.deepEqual(b.template.components[0].parameters.map(x => x.text), ['A B', 'PO', '-']);
+  assert.equal(b.template.components[2].parameters[0].payload, 's:customs:abc123abc123');
+  const r = await wa.submitTemplates('en'); assert.equal(r.length, 1); assert.equal(r[0].ok, false); assert.match(r[0].msg, /bad/);
+  assert.equal(Object.keys(WA_LANG).length, 22);
+  for (const c of Object.keys(WA_LANG)) { const t = bodyFor(c); assert.ok(t.includes('{{1}}') && t.includes('{{2}}') && !/^\{\{|\}\}[\s.!?]*$/.test(t), c); }
+  assert.equal(normPhone('+92 (300) 123-4567'), '923001234567'); assert.equal(normPhone('123'), ''); assert.equal(normPhone('0092300123456'), '92300123456');
+});

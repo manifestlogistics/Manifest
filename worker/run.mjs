@@ -1,7 +1,9 @@
 // Manifest worker. Runs every few minutes on GitHub Actions.
 // 1) read replies  2) flag silence  3) send due check-ins  4) forward support messages
 import { makeAI, pickStatus } from './ai.mjs';
-import { LIMITS, capOf, effPlan, HR, LABELS, buildCheckin, tagFrom, cleanReply, classify, isAuto, isBounce, isSilent, nextCheckin, agoText, validEmail, clean } from './lib.mjs';
+import { WA_BUTTONS, normPhone } from './wa.mjs';
+import { LCODE } from './i18n.mjs';
+import { LIMITS, capOf, identOf, replyTag, effPlan, HR, LABELS, buildCheckin, tagFrom, cleanReply, classify, isAuto, isBounce, isSilent, nextCheckin, agoText, validEmail, clean } from './lib.mjs';
 
 export function makeDb(url, key, f = globalThis.fetch) {
   const legacy = String(key).startsWith('eyJ');
@@ -111,7 +113,7 @@ export async function main(env, deps) {
   const gmail = env.GMAIL_USER, admin = env.ADMIN_EMAIL || gmail;
   const log = deps.log || console.log;
   const aiRead = deps.aiRead !== undefined ? deps.aiRead : makeAI(env); // null when no AI key is set
-  const stat = { replies: 0, bounces: 0, silent: 0, sent: 0, tickets: 0, errors: 0 };
+  const stat = { replies: 0, bounces: 0, silent: 0, sent: 0, wa: 0, tickets: 0, errors: 0 };
   const emails = {};
   const ownerEmail = async id => { if (!(id in emails)) { try { emails[id] = ((await db.user(id)) || {}).email || ''; } catch (e) { emails[id] = ''; } } return emails[id]; };
   const extra = {};
@@ -129,7 +131,7 @@ export async function main(env, deps) {
     if (to) await sendMail({ from: { name: 'Manifest alerts', address: gmail }, to, subject, text: text + `\n\nOpen Manifest: ${site}/app/\n\nYou are getting this because you track shipments with Manifest.` });
     return true;
   };
-  const addMsg = (ship, kind, body, direction = 'out') => db.post('messages', { owner: ship.owner, shipment_id: ship.id, direction, channel: 'email', kind, body });
+  const addMsg = (ship, kind, body, direction = 'out', channel = 'email') => db.post('messages', { owner: ship.owner, shipment_id: ship.id, direction, channel, kind, body });
   const dir = async ship => (await db.get(`transporters?select=*&id=eq.${ship.transporter_id}`))[0] || null;
 
 
@@ -161,6 +163,37 @@ export async function main(env, deps) {
     return { ok: true, src: r.src };
   };
   const unspend = async (owner, kind, src) => { if (src === 'plan' || src === 'pack') { try { await db.rpc('unspend', { o: owner, k: kind, m: month, src, n: 1 }); } catch (e) { /* ignore */ } } };
+
+  /* one reply, from any channel: read it (AI or keywords), update the shipment, alert the owner when it matters */
+  const applyReply = async ({ ship, name, said, files, key, channel, direct }) => {
+    /* AI reading: counts against the plan's AI reads. If it is off, out of allowance, fails or is unsure, the keyword rules decide. */
+    let ai = null;
+    if (aiRead && (said || files.length)) {
+      const gate = await spend(ship.owner, 'ai');
+      if (gate.ok) {
+        try { ai = await aiRead({ ref: ship.ref, text: said, files }); if (!ai) await unspend(ship.owner, 'ai', gate.src); }
+        catch (e) { await unspend(ship.owner, 'ai', gate.src); log('AI read failed, using keyword rules:', e.message); }
+      }
+    }
+    if (!said && ai && ai.transcript) said = ai.transcript;
+    const pick = direct ? { status: direct, by: 'button' } : pickStatus(ai, classify(said));
+    const status = pick.status;
+    const locked = ['delivered', 'cancelled'].includes(ship.status);
+    await addMsg(ship, 'reply', `Reply: "${said || (files.length ? '(voice note or attachment)' : '(no text)')}"`, 'in', channel);
+    if (ai && ai.summary) await addMsg(ship, 'rep', `AI read: ${ai.summary}${ai.eta ? ' ETA: ' + ai.eta + '.' : ''}${ai.location ? ' Location: ' + ai.location + '.' : ''}`);
+    const upd = { last_reply: iso(now) };
+    if (!locked && (said || pick.by === 'ai')) {
+      upd.status = status;
+      if (status !== ship.status) {
+        if (status === 'delayed' || status === 'customs_hold') {
+          await addMsg(ship, 'warn', `Status changed to ${LABELS[status]}, based on the reply`);
+          await alertOwner(ship, 'late', `${status}-${iso(now).slice(0, 13)}`, `Manifest: ${ship.ref} is ${LABELS[status].toLowerCase()}`, `${name} replied about ${ship.ref}:\n"${said}"\n\nWe marked it as ${LABELS[status]}.`);
+        } else if (status === 'delivered') await addMsg(ship, 'rep', 'Marked as Delivered');
+      }
+    }
+    await db.patch(`shipments?id=eq.${ship.id}`, upd);
+    stat.replies++;
+  };
 
   /* 0. account deletions */
   try { const d = await processDeletions({ db, sendMail, gmail, site, now, log }); stat.errors += d.errors; } catch (e) { /* never block the rest */ }
@@ -214,38 +247,41 @@ export async function main(env, deps) {
           stat.bounces++; await finish(m); continue;
         }
         if (isAuto(m)) { await finish(m); continue; }
-        let said = cleanReply(m.text);
-        const files = Array.isArray(m.files) ? m.files : [];
-        /* AI reading: counts against the plan's AI reads. If it is off, out of allowance, fails or is unsure, the keyword rules decide. */
-        let ai = null;
-        if (aiRead && (said || files.length)) {
-          const gate = await spend(ship.owner, 'ai');
-          if (gate.ok) {
-            try { ai = await aiRead({ ref: ship.ref, text: said, files }); if (!ai) await unspend(ship.owner, 'ai', gate.src); }
-            catch (e) { await unspend(ship.owner, 'ai', gate.src); log('AI read failed, using keyword rules:', e.message); }
-          }
-        }
-        if (!said && ai && ai.transcript) said = ai.transcript;
-        const pick = pickStatus(ai, classify(said));
-        const status = pick.status;
-        const locked = ['delivered', 'cancelled'].includes(ship.status);
-        await addMsg(ship, 'reply', `Reply: "${said || (files.length ? '(voice note or attachment)' : '(no text)')}"`, 'in');
-        if (ai && ai.summary) await addMsg(ship, 'rep', `AI read: ${ai.summary}${ai.eta ? ' ETA: ' + ai.eta + '.' : ''}${ai.location ? ' Location: ' + ai.location + '.' : ''}`);
-        const upd = { last_reply: iso(now) };
-        if (!locked && (said || pick.by === 'ai')) {
-          upd.status = status;
-          if (status !== ship.status) {
-            if (status === 'delayed' || status === 'customs_hold') {
-              await addMsg(ship, 'warn', `Status changed to ${LABELS[status]}, based on the reply`);
-              await alertOwner(ship, 'late', `${status}-${iso(now).slice(0, 13)}`, `Manifest: ${ship.ref} is ${LABELS[status].toLowerCase()}`, `${name} replied about ${ship.ref}:\n"${said}"\n\nWe marked it as ${LABELS[status]}.`);
-            } else if (status === 'delivered') await addMsg(ship, 'rep', 'Marked as Delivered');
-          }
-        }
-        await db.patch(`shipments?id=eq.${ship.id}`, upd);
+        await applyReply({ ship, name, said: cleanReply(m.text), files: Array.isArray(m.files) ? m.files : [], key: m.messageId || m.uid, channel: 'email' });
         stat.replies++; await finish(m);
       } catch (e) { stat.errors++; log('reply error:', e.message); }
     }
   }
+
+  /* 1b. WhatsApp replies (the webhook stores them in wa_inbox) */
+  try {
+    const rows = (await db.get('wa_inbox?select=*&handled_at=is.null&order=created_at.asc&limit=40')) || [];
+    for (const r of rows) {
+      const done = () => db.patch(`wa_inbox?id=eq.${r.id}`, { handled_at: iso(now) });
+      try {
+        let ship = null, direct = '', said = '';
+        const mm = /^s:([a-z]+):([0-9a-f]{6,32})$/i.exec(r.payload || '');
+        const btn = mm && WA_BUTTONS.find(x => x[0] === mm[1]);
+        if (btn) { ship = (await db.get(`shipments?select=*&reply_token=like.${mm[2].toLowerCase()}*&limit=1`))[0]; direct = btn[2]; said = btn[1]; }
+        else {
+          const last = (await db.get(`wa_sent?select=shipment_id&phone=eq.${encodeURIComponent(r.phone)}&order=created_at.desc&limit=1`))[0];
+          if (last) ship = (await db.get(`shipments?select=*&id=eq.${last.shipment_id}&limit=1`))[0];
+          said = cleanReply(r.body || '');
+        }
+        if (!ship || ship.archived) { await done(); continue; } // not one of ours
+        const files = [];
+        if (r.media_id && !direct) {
+          if (deps.wa && files.length < 1) { try { files.push(await deps.wa.media(r.media_id)); } catch (e) { log('could not fetch WhatsApp media:', e.message); } }
+        }
+        const t = ship.transporter_id ? await dir(ship) : null;
+        await applyReply({ ship, name: (t && t.name) || 'the transporter', said, files, key: 'wa-' + r.wamid, channel: 'whatsapp', direct });
+        await done();
+      } catch (e) {
+        stat.errors++; log('WhatsApp reply error:', e.message);
+        if (Date.now() - Date.parse(r.created_at) > 6 * HR) { try { await done(); } catch (e2) { /* ignore */ } } // do not retry forever
+      }
+    }
+  } catch (e) { if (!/wa_inbox/.test(String(e.message))) { stat.errors++; } log('WhatsApp inbox not read (run schema19.sql if you use WhatsApp):', String(e.message).slice(0, 120)); }
 
   /* 2. replies that never came */
   try {
@@ -272,15 +308,40 @@ export async function main(env, deps) {
       for (const s of due) {
         try {
           const t = trs.find(x => x.id === s.transporter_id), p = prs.find(x => x.id === s.owner) || {};
-          if (!t || !validEmail(t.email)) { await db.patch(`shipments?id=eq.${s.id}`, { next_checkin: nextCheckin(now, s.freq_hours) }); continue; }
-          if (room <= 0) { log('daily email limit reached, waiting'); break; }
-          const mail = buildCheckin({ site, gmail, ship: s, transporter: t, profile: p });
-          const gate = await spend(s.owner, 'email');
-          if (!gate.ok) continue; // over the plan's monthly emails and no pack left, so it waits
-          try { await sendMail({ from: mail.from, to: mail.to, replyTo: mail.replyTo, subject: mail.subject, text: mail.text, html: mail.html }); }
-          catch (e) { await unspend(s.owner, 'email', gate.src); throw e; }
-          room--;
-          await addMsg(s, 'sent', `Asked for an update by email to ${t.name}${mail.lang !== 'English' ? ' in ' + mail.lang : ''}`);
+          const canMail = !!(t && validEmail(t.email));
+          let to = '';
+          if (s.channel === 'both' && deps.wa && t) {
+            to = normPhone(t.phone);
+            const pl = await planOf(s.owner);
+            if (pl && capOf(pl, 'wa', (deps && deps.limits) || LIMITS) <= 0) to = ''; // WhatsApp is not in this plan
+          }
+          if (!canMail && !to) { await db.patch(`shipments?id=eq.${s.id}`, { next_checkin: nextCheckin(now, s.freq_hours) }); continue; }
+          let did = false, mailLang = '';
+          if (canMail && room > 0) {
+            const mail = buildCheckin({ site, gmail, ship: s, transporter: t, profile: p });
+            const gate = await spend(s.owner, 'email');
+            if (gate.ok) { // over the plan's monthly emails and no pack left means it waits
+              try { await sendMail({ from: mail.from, to: mail.to, replyTo: mail.replyTo, subject: mail.subject, text: mail.text, html: mail.html }); }
+              catch (e) { await unspend(s.owner, 'email', gate.src); throw e; }
+              room--; did = true; mailLang = mail.lang;
+              await addMsg(s, 'sent', `Asked for an update by email to ${t.name}${mail.lang !== 'English' ? ' in ' + mail.lang : ''}`);
+            }
+          } else if (canMail) log('daily email limit reached, waiting');
+          if (to) {
+            const gate = await spend(s.owner, 'wa');
+            if (gate.ok) {
+              const lang = LCODE[t.language || (p.settings && p.settings.settings && p.settings.settings.lang) || 'English'] || 'en';
+              const send = l => deps.wa.sendCheckin({ to, lang: l, vars: [t.name, s.ref, identOf(s.data || {})], tag: replyTag(s.reply_token) });
+              try {
+                let wamid;
+                try { wamid = await send(lang); } catch (e) { if (lang !== 'en' && /132001|does not exist|translation/i.test(e.message)) wamid = await send('en'); else throw e; }
+                await db.post('wa_sent', { owner: s.owner, shipment_id: s.id, phone: to, wamid: wamid || '' });
+                await addMsg(s, 'sent', `Asked for an update by WhatsApp to ${t.name}`, 'out', 'whatsapp');
+                did = true; stat.wa++;
+              } catch (e) { await unspend(s.owner, 'wa', gate.src); stat.errors++; log('WhatsApp send error:', s.ref, e.message); }
+            }
+          }
+          if (!did) continue;
           await db.patch(`shipments?id=eq.${s.id}`, { last_checkin: iso(now), next_checkin: nextCheckin(now, s.freq_hours), ...(s.status === 'in_transit' ? { status: 'pending' } : {}) });
           stat.sent++;
         } catch (e) { stat.errors++; log('send error:', s.ref, e.message); }
@@ -316,6 +377,8 @@ if (process.argv[1] && process.argv[1].endsWith('run.mjs')) {
   let mailer = null, inbox = null;
   try { mailer = await makeMailer(env.GMAIL_USER, env.GMAIL_APP_PASSWORD); } catch (e) { console.error('Could not set up sending:', e.message); }
   try { inbox = await makeInbox(env.GMAIL_USER, env.GMAIL_APP_PASSWORD); } catch (e) { console.error('Could not open the inbox:', e.message); }
-  try { const s = await main(env, { db, mailer, inbox }); if (!inbox && !mailer) process.exitCode = 1; }
+  let wa = null;
+  if (env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID) { const { makeWA } = await import('./wa.mjs'); wa = makeWA({ token: env.WHATSAPP_TOKEN, phoneId: env.WHATSAPP_PHONE_ID, wabaId: env.WHATSAPP_WABA_ID }); }
+  try { const s = await main(env, { db, mailer, inbox, wa }); if (!inbox && !mailer) process.exitCode = 1; }
   finally { try { inbox && await inbox.close(); } catch (e) {} try { mailer && mailer.close(); } catch (e) {} }
 }
