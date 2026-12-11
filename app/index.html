@@ -76,6 +76,10 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
  .side button.nav{display:flex;align-items:center;gap:12px;border:0;background:transparent;padding:11px 12px;border-radius:10px;font-weight:600;color:var(--mute);text-align:left}
  .side button.nav:hover{background:var(--soft)}
  .side button.nav.on{background:var(--soft);color:var(--text)}
+ .side .subnav{display:flex;flex-direction:column;gap:2px;margin:2px 0 6px 22px;padding-left:10px;border-left:1px solid var(--line)}
+ .side .subnav button{border:0;background:transparent;text-align:left;padding:8px 10px;border-radius:8px;font-size:14px;font-weight:500;color:var(--mute)}
+ .side .subnav button:hover{background:var(--soft)}
+ .side .subnav button.on{background:var(--soft);color:var(--text);font-weight:600}
  .side .who{margin-top:auto;border-top:1px solid var(--line);padding:14px 8px 0}
  .bnav{display:none}
  #app{padding-left:232px}
@@ -953,7 +957,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('.dd'))closeDd()});
 function setDf(k){V.df=k;render()}
 function render(){
  viewSave();
- $('#side').innerHTML=`<div class="brand">${LOGO}Manifest</div><div class="side-tools"><button class="icon-btn" aria-label="Search" onclick="openSearch()">${icon('search')}</button><button class="icon-btn bell" aria-label="Notifications" onclick="openNotifs()">${icon('bell')}${unreadN()?`<b class="bdg">${unreadN()}</b>`:''}</button>${tzb()}</div><button class="cmdbtn" onclick="openCmd()" aria-label="Search or jump to">${icon('search')}Search or jump to<span class="kbd">Ctrl K</span></button>`+TABS.map(([k,l])=>`<button class="nav ${V.tab===k?'on':''}" onclick="go('${k}')">${icon(k)}${l}</button>`).join('')+`<div class="who"><button class="btn sm" style="margin-bottom:8px;width:100%" onclick="openHelp()">Help</button><button class="nav ${V.tab==='settings'&&V.set!=='profile'?'on':''}" style="width:100%;margin-bottom:6px" onclick="V.set='hub';V.sec=null;V.tm=null;go('settings')">${icon('settings')}Settings</button><button class="who-card" onclick="profile()" aria-label="Your profile">${av(36)}<span style="min-width:0"><span style="display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(S.user.name)}</span><span class="xs mute" style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(S.settings.biz)}</span></span></button>${sysStrip()}</div>`;
+ $('#side').innerHTML=`<div class="brand">${LOGO}Manifest</div><div class="side-tools"><button class="icon-btn" aria-label="Search" onclick="openSearch()">${icon('search')}</button><button class="icon-btn bell" aria-label="Notifications" onclick="openNotifs()">${icon('bell')}${unreadN()?`<b class="bdg">${unreadN()}</b>`:''}</button>${tzb()}</div><button class="cmdbtn" onclick="openCmd()" aria-label="Search or jump to">${icon('search')}Search or jump to<span class="kbd">Ctrl K</span></button>`+TABS.map(([k,l])=>`<button class="nav ${V.tab===k?'on':''}" onclick="go('${k}')">${icon(k)}${l}</button>`).join('')+subNav()+`<div class="who"><button class="btn sm" style="margin-bottom:8px;width:100%" onclick="openHelp()">Help</button><button class="nav ${V.tab==='settings'&&V.set!=='profile'?'on':''}" style="width:100%;margin-bottom:6px" onclick="setOpen()">${icon('settings')}Settings</button><button class="who-card" onclick="profile()" aria-label="Your profile">${av(36)}<span style="min-width:0"><span style="display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(S.user.name)}</span><span class="xs mute" style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(S.settings.biz)}</span></span></button>${sysStrip()}</div>`;
  $('#appbar').innerHTML=`<div class="brand">${LOGO}Manifest</div><div class="tools"><button class="icon-btn" style="border:0;box-shadow:none" aria-label="Search" onclick="openSearch()">${icon('search')}</button><button class="icon-btn bell" style="border:0;box-shadow:none" aria-label="Notifications" onclick="openNotifs()">${icon('bell')}${unreadN()?`<b class="bdg">${unreadN()}</b>`:''}</button>${HAM2}</div>`;
  $('#bnav').innerHTML=TABS.map(([k,l])=>`<button class="${V.tab===k?'on':''}" onclick="go('${k}')" aria-label="${l}">${icon(k)}${l}</button>`).join('');
  const m=$('#main');
@@ -1447,10 +1451,15 @@ const MENU=[['Personal Profile','profile'],['Business Profile','org'],['Team','t
 function menuItems(){const a=isAdmin(),m=!!(S&&S.ws);return MENU.filter(([l,k])=>k==='profile'||k==='security'||(m?k==='team':(a&&(k!=='team'||isTeamPlan()))))}
 function openMenu(){openModal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><div class="brand">${LOGO}Manifest</div><button class="icon-btn" aria-label="Close" onclick="closeModal()">${icon('x')}</button></div>
  <div class="mlist">${menuItems().map(([l,k])=>`<button class="mrow2" onclick="menuGo('${k}')">${l}<span>›</span></button>`).join('')}</div>`);$('#sheet').classList.add('mdrawer')}
+function setDef(){return menuItems().some(m=>m[1]==='org')?'org':'profile'}
+function setOpen(){V.sec=null;V.tm=null;V.set=matchMedia('(min-width:900px)').matches?setDef():'hub';go('settings')}
+function subNav(){if(!(V.tab==='settings'||V.tab==='history'))return'';
+ const on=k=>k==='hist'?V.tab==='history'&&V.hist!=='trash':k==='trash'?V.tab==='history'&&V.hist==='trash':V.tab==='settings'&&V.set===k;
+ return`<div class="subnav">`+menuItems().filter(m=>m[1]!=='profile').map(([l,k])=>`<button class="${on(k)?'on':''}" onclick="menuGo('${k}')">${l}</button>`).join('')+`</div>`}
 function menuGo(k){closeModal();V.sec=null;V.tm=null;if(k==='hist'||k==='trash'){V.hist=k==='trash'?'trash':'archive';go('history')}else{V.set=k;go('settings')}}
 function sHub(){return`<div class="card" style="padding:4px 16px">${menuItems().filter(([l,k])=>k!=='profile').map(([l,k])=>`<button class="srow" onclick="menuGo('${k}')"><div><b>${l}</b></div><span>›</span></button>`).join('')}</div>`}
-function setBack(){if(V.set==='security'&&V.sec){const f=V.sec==='forgot'&&V.sf&&V.sf.from;V.sec=f==='pw'||f==='email'?f:null;V.em=0;V.dsel=false;V.dpick=new Set()}else if(V.set==='team'&&V.tm!=null)V.tm=null;else if(matchMedia('(min-width:900px)').matches&&!['hub','profile'].includes(V.set))V.set='hub';else return go('dashboard');render()}
-function vSet(){const admin=isAdmin();
+function setBack(){if(V.set==='security'&&V.sec){const f=V.sec==='forgot'&&V.sf&&V.sf.from;V.sec=f==='pw'||f==='email'?f:null;V.em=0;V.dsel=false;V.dpick=new Set()}else if(V.set==='team'&&V.tm!=null)V.tm=null;else return go('dashboard');render()}
+function vSet(){const admin=isAdmin();if(V.set==='hub'&&matchMedia('(min-width:900px)').matches)V.set=setDef();
  const need=(['org','dev','billing','channels'].includes(V.set)&&(!admin||!!S.ws))||(V.set==='team'&&!admin&&!S.ws);
  const body=need?`<div class="card empty"><b>Only the account owner can see this</b>Please ask the person who invited you.</div>`:({hub:sHub,profile:sProfile,org:sOrg,channels:sChan,team:sTeam,dev:sDev,security:sSec,billing:sBill})[V.set]();
  const sub=V.set==='security'&&V.sec?({pw:'Reset password',forgot:'Forgot password',email:'Email address',devices:'Active sessions and devices'})[V.sec]:V.set==='team'&&V.tm!=null&&S.team[V.tm]?mName(S.team[V.tm]):V.set==='team'&&V.tm===-1?mName({email:S.user.email,name:S.user.name}):'';
