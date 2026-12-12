@@ -582,3 +582,10 @@ test('8 AM briefing: sent once a day at 8 local time, by email and WhatsApp', as
   const m2 = []; await main({ GMAIL_USER: 'gm@gmail.com' }, { db: fakeDb(w2), now: Date.parse('2026-12-10T10:00:00Z'), mailer: { send: async m => m2.push(m) }, wa: fakeWA(), log: () => {} });
   assert.ok(!m2.some(m => /Manifest briefing/.test(m.subject)), 'only at 8');
 });
+
+test('the follow-up reminder is sent once, even when the flag cannot be saved', async () => {
+  const w = world(false); w.shipments[0].last_checkin = ago(14);
+  const db = fakeDb(w), mails = []; db.rpc = async () => { throw new Error('function not found'); };
+  for (let i = 0; i < 3; i++) await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'a@x.com' }, { db, now: NOW + i * 300e3, mailer: { send: async m => mails.push(m) }, log: () => {} });
+  assert.equal(mails.filter(m => /^Reminder:/.test(m.subject) && m.to === 'ali@transport.com').length, 1);
+});

@@ -362,7 +362,10 @@ export async function main(env, deps) {
         const fu = Math.min(168, Math.max(2, Number(st.followH) || 12)), ur = Math.min(336, Math.max(fu + 1, Number(st.unrespH) || 36));
         const el = now - asked, data = s.data || {};
         const t = s.transporter_id ? await dir(s) : null; const name = (t && t.name) || 'the transporter';
-        if (el >= fu * HR && data.followUp !== s.last_checkin) {
+        // never send the reminder twice for the same check-in, even if the flag could not be saved (schema20 not run yet)
+        let already = data.followUp === s.last_checkin;
+        if (!already) { try { already = ((await db.get(`messages?select=body,created_at&shipment_id=eq.${s.id}&kind=eq.sent&order=created_at.desc&limit=5`)) || []).some(m => /^Sent a polite follow-up/.test(m.body || '') && Date.parse(m.created_at) >= asked - 1000); } catch (e) { already = true; } }
+        if (el >= fu * HR && !already) {
           let sentFu = false;
           if (t && validEmail(t.email) && room > 0) {
             const gate = await spend(s.owner, 'email');
