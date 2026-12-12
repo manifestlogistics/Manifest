@@ -2,11 +2,17 @@
 import { TR } from './i18n.mjs';
 
 export const API = 'https://graph.facebook.com/v23.0';
-export const TEMPLATE = 'manifest_checkin';
+export const TEMPLATE = 'manifest_checkin'; // the first (four-button) wording, kept so nothing already sent breaks
+/** Two 3-button check-ins: one for sea imports, one for local deliveries. The key in a button travels back to us in its payload. */
+export const WA_SETS = {
+  sea: { template: 'manifest_checkin_sea', buttons: [['moving', 'In Transit', 'in_transit'], ['port', 'At Port / Customs', 'customs_hold'], ['delivered', 'Delivered', 'delivered']] },
+  local: { template: 'manifest_checkin_local', buttons: [['moving', 'On the Way', 'in_transit'], ['delayed', 'Delayed', 'delayed'], ['delivered', 'Delivered', 'delivered']] },
+};
+export const BRIEF_TEMPLATE = 'manifest_briefing';
 /** Manifest language code -> WhatsApp template language code. */
 export const WA_LANG = { en: 'en', ur: 'ur', ar: 'ar', hi: 'hi', bn: 'bn', zh: 'zh_CN', es: 'es', fr: 'fr', de: 'de', pt: 'pt_BR', it: 'it', tr: 'tr', ru: 'ru', ja: 'ja', ko: 'ko', id: 'id', vi: 'vi', th: 'th', fa: 'fa', pl: 'pl', nl: 'nl', sw: 'sw' };
 /** The four quick-reply buttons: the key travels back to us in the button payload. */
-export const WA_BUTTONS = [['moving', 'On the way', 'in_transit'], ['customs', 'Held at customs', 'customs_hold'], ['delayed', 'Delayed', 'delayed'], ['delivered', 'Delivered', 'delivered']];
+export const WA_BUTTONS = [['moving', 'On the way', 'in_transit'], ['customs', 'Held at customs', 'customs_hold'], ['port', 'At Port / Customs', 'customs_hold'], ['delayed', 'Delayed', 'delayed'], ['delivered', 'Delivered', 'delivered']];
 
 /** digits only, or '' if it does not look like an international number */
 export const normPhone = p => { const d = String(p || '').replace(/[^\d]/g, '').replace(/^00/, ''); return d.length >= 8 && d.length <= 15 ? d : ''; };
@@ -31,16 +37,28 @@ export function makeWA({ token, phoneId, wabaId, fetch: f = globalThis.fetch }) 
   };
   return {
     /** Send the check-in. vars = [name, shipment, container]; payloads are the 4 button keys. Returns the message id. */
-    async sendCheckin({ to, lang = 'en', vars, tag }) {
+    async sendCheckin({ to, lang = 'en', vars, tag, kind = 'sea' }) {
+      const set = WA_SETS[kind] || WA_SETS.sea;
       const code = WA_LANG[lang] ? lang : 'en';
       const p = (vars || []).map(v => ({ type: 'text', text: String(v || '-').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 60) || '-' }));
       const r = await call(`${phoneId}/messages`, { method: 'POST', body: {
         messaging_product: 'whatsapp', to, type: 'template',
-        template: { name: TEMPLATE, language: { code: WA_LANG[code] }, components: [
+        template: { name: set.template, language: { code: WA_LANG[code] }, components: [
           { type: 'body', parameters: p },
-          ...WA_BUTTONS.map(([k], i) => ({ type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload: `s:${k}:${tag}` }] })),
+          ...set.buttons.map(([k], i) => ({ type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload: `s:${k}:${tag}` }] })),
         ] },
       } });
+      return (r && r.messages && r.messages[0] && r.messages[0].id) || '';
+    },
+    /** A plain message inside the 24 hours after the transporter wrote to us (free of charge for them, no template needed). */
+    async sendText({ to, body }) {
+      const r = await call(`${phoneId}/messages`, { method: 'POST', body: { messaging_product: 'whatsapp', to, type: 'text', text: { body: String(body).slice(0, 1000) } } });
+      return (r && r.messages && r.messages[0] && r.messages[0].id) || '';
+    },
+    /** The 8:00 morning briefing (a template with four numbers). */
+    async sendBriefing({ to, vars }) {
+      const p = vars.map(v => ({ type: 'text', text: String(v) }));
+      const r = await call(`${phoneId}/messages`, { method: 'POST', body: { messaging_product: 'whatsapp', to, type: 'template', template: { name: BRIEF_TEMPLATE, language: { code: 'en' }, components: [{ type: 'body', parameters: p }] } } });
       return (r && r.messages && r.messages[0] && r.messages[0].id) || '';
     },
     /** A voice note or photo a transporter sent: returns { mime, data(base64) } */
@@ -57,19 +75,27 @@ export function makeWA({ token, phoneId, wabaId, fetch: f = globalThis.fetch }) 
         if (only && only !== mf && only !== code) continue;
         const body = bodyFor(mf); if (!body) continue;
         try {
-          await call(`${wabaId}/message_templates`, { method: 'POST', body: { name: TEMPLATE, category: 'UTILITY', language: code, components: [
-            { type: 'BODY', text: body, example: { body_text: [SAMPLE] } },
-            { type: 'BUTTONS', buttons: WA_BUTTONS.map(([, label]) => ({ type: 'QUICK_REPLY', text: label })) },
-          ] } });
-          out.push({ code, ok: true, msg: 'submitted' });
+          for (const [kind, set] of Object.entries(WA_SETS)) {
+            try {
+              await call(`${wabaId}/message_templates`, { method: 'POST', body: { name: set.template, category: 'UTILITY', language: code, components: [
+                { type: 'BODY', text: body, example: { body_text: [SAMPLE] } },
+                { type: 'BUTTONS', buttons: set.buttons.map(([, label]) => ({ type: 'QUICK_REPLY', text: label })) },
+              ] } });
+              out.push({ code: code + ' ' + kind, ok: true, msg: 'submitted' });
+            } catch (e) { out.push({ code: code + ' ' + kind, ok: false, msg: e.message.replace(/^WhatsApp POST [^ ]+ failed /, '') }); }
+          }
         } catch (e) { out.push({ code, ok: false, msg: e.message.replace(/^WhatsApp POST [^ ]+ failed /, '') }); }
       }
+      try {
+        await call(`${wabaId}/message_templates`, { method: 'POST', body: { name: BRIEF_TEMPLATE, category: 'UTILITY', language: 'en', components: [{ type: 'BODY', text: 'Manifest daily briefing: {{1}} active shipments, {{2}} need attention, {{3}} near demurrage, {{4}} delivered in the last 24 hours. Open Manifest for details.', example: { body_text: [['12', '2', '1', '3']] } }] } });
+        out.push({ code: 'briefing', ok: true, msg: 'submitted' });
+      } catch (e) { out.push({ code: 'briefing', ok: false, msg: e.message.replace(/^WhatsApp POST [^ ]+ failed /, '') }); }
       return out;
     },
     /** What Meta says about our templates right now. */
     async templateStatus() {
-      const r = await call(`${wabaId}/message_templates?name=${TEMPLATE}&fields=language,status,rejected_reason&limit=100`);
-      return ((r && r.data) || []).map(x => ({ code: x.language, status: x.status, why: x.rejected_reason || '' }));
+      const r = await call(`${wabaId}/message_templates?fields=name,language,status,rejected_reason&limit=200`);
+      return ((r && r.data) || []).filter(x => /^manifest_/.test(x.name)).map(x => ({ code: x.name.replace('manifest_', '') + ' ' + x.language, status: x.status, why: x.rejected_reason || '' }));
     },
   };
 }

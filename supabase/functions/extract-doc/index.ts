@@ -7,7 +7,7 @@
 //   GEMINI_API_KEY      (the same key the worker uses)
 //   Optional: GEMINI_MODEL (default gemini-flash-latest), SITE_URL, SB_SECRET_KEY (only if the built-in key is missing)
 
-export const DTYPES = ['Bill of Lading', 'Commercial invoice', 'Packing list', 'Customs entry form', 'Delivery note', 'Invoice', 'Proof of delivery', 'Certificate of origin', 'Insurance', 'Other'];
+export const DTYPES = ['Arrival notice', 'Bill of Lading', 'Commercial invoice', 'Packing list', 'Customs entry form', 'Delivery note', 'Invoice', 'Proof of delivery', 'Certificate of origin', 'Insurance', 'Other'];
 export const AI_CAP = { starter: 10, growth: 250, pro: 1500, enterprise: 1000000000 } as Record<string, number>;
 const MIMES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif'];
 const MAX_B64 = 8.5 * 1024 * 1024; // about 6 MB of file
@@ -21,7 +21,8 @@ export function cleanDoc(j: any) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > 31 || +m[1] < 2000 || +m[1] > 2100) date = '';
   const ref = String(o.ref || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-  return { type, number, date, ref };
+  const day = (v: any) => { const x = String(v || '').trim(); const k = /^(\d{4})-(\d{2})-(\d{2})$/.exec(x); return k && +k[1] >= 2000 && +k[1] <= 2100 && +k[2] >= 1 && +k[2] <= 12 && +k[3] >= 1 && +k[3] <= 31 ? x : ''; };
+  return { type, number, date, ref, lastFreeDay: day(o.last_free_day), eta: day(o.eta), portArrival: day(o.port_arrival) };
 }
 
 export function planNow(b: any, now = Date.now()) {
@@ -56,7 +57,7 @@ export function makeHandler(env: Record<string, string>, fetchImpl: typeof fetch
 
   async function gemini(mime: string, data: string) {
     const model = env.GEMINI_MODEL || 'gemini-flash-latest';
-    const prompt = 'You read one shipping or trade document (bill of lading, invoice, packing list, customs form, delivery note, certificate, insurance). Return JSON only with these keys: "type" (exactly one of: ' + DTYPES.join(', ') + '), "number" (the document\'s own number, like the BL number or invoice number, or empty), "date" (the document date as YYYY-MM-DD, or empty), "ref" (a shipment, booking or container reference printed on it, or empty). Never guess: use an empty string when it is not clearly printed.';
+    const prompt = 'You read one shipping or trade document (bill of lading, invoice, packing list, customs form, delivery note, certificate, insurance). Return JSON only with these keys: "type" (exactly one of: ' + DTYPES.join(', ') + '), "number" (the document\'s own number, like the BL number or invoice number, or empty), "date" (the document date as YYYY-MM-DD, or empty), "ref" (a shipment, booking or container reference printed on it, or empty), "last_free_day" (the last free day at the port or terminal, from an arrival notice, as YYYY-MM-DD, or empty), "eta" (the vessel arrival date as YYYY-MM-DD, or empty), "port_arrival" (the date the container arrived or was discharged, as YYYY-MM-DD, or empty). Never guess: use an empty string when it is not clearly printed.';
     const body = { contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data } }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } };
     let last = 0;
     for (const delay of [0, 3000, 8000]) {

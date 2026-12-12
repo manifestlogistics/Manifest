@@ -11,6 +11,8 @@ Return JSON only, with these fields:
 - summary: one short English sentence of what the transporter said.
 - eta: the arrival date or time they gave, as written, or "".
 - location: where the goods are now, or "".
+- reason: if it is delayed or held, the reason they gave in a few words, or "".
+- port_arrival: true only if the container has arrived at, or been discharged at, the port (not yet delivered to the customer), otherwise false.
 - transcript: for a voice note, a short English transcript of the important part, otherwise "".
 - confidence: a number from 0 to 1.
 Never guess. Do not invent dates or places.
@@ -24,7 +26,7 @@ export function cleanAI(raw) {
   const status = STATUSES.includes(o.status) ? o.status : 'unclear';
   const conf = Math.max(0, Math.min(1, Number(o.confidence)));
   const s = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
-  return { status, confidence: Number.isFinite(conf) ? conf : 0, summary: s(o.summary, 240), eta: s(o.eta, 80), location: s(o.location, 120), transcript: s(o.transcript, 400) };
+  return { status, confidence: Number.isFinite(conf) ? conf : 0, summary: s(o.summary, 240), eta: s(o.eta, 80), location: s(o.location, 120), transcript: s(o.transcript, 400), reason: s(o.reason, 160), port_arrival: o.port_arrival === true };
 }
 
 export function makeAI(env, f = globalThis.fetch) {

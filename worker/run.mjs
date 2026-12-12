@@ -2,6 +2,7 @@
 // 1) read replies  2) flag silence  3) send due check-ins  4) forward support messages
 import { makeAI, pickStatus } from './ai.mjs';
 import { WA_BUTTONS, normPhone } from './wa.mjs';
+import { demurrage, zonedStart, localParts, briefingText } from './ops.mjs';
 import { LCODE } from './i18n.mjs';
 import { LIMITS, capOf, identOf, replyTag, effPlan, HR, LABELS, buildCheckin, tagFrom, cleanReply, classify, isAuto, isBounce, isSilent, needsReview, nextCheckin, agoText, validEmail, clean } from './lib.mjs';
 
@@ -21,6 +22,11 @@ export function makeDb(url, key, f = globalThis.fetch) {
     user: id => call('users/' + id, {}, '/auth/v1/admin/'),
     delUser: id => call('users/' + id, { method: 'DELETE' }, '/auth/v1/admin/'),
     rpc: (name, args) => call('rpc/' + name, { method: 'POST', body: args }),
+    /** Saves a file (a photo from WhatsApp) in the private documents bucket. */
+    upload: async (path, buf, mime) => {
+      const r = await f(url + '/storage/v1/object/docs/' + path.split('/').map(encodeURIComponent).join('/'), { method: 'POST', headers: { apikey: key, ...(legacy ? { Authorization: 'Bearer ' + key } : {}), 'Content-Type': mime || 'application/octet-stream', 'x-upsert': 'true' }, body: buf });
+      if (!r.ok) throw new Error('upload failed (' + r.status + ')');
+    },
   };
 }
 
@@ -117,6 +123,9 @@ export async function main(env, deps) {
   const emails = {};
   const ownerEmail = async id => { if (!(id in emails)) { try { emails[id] = ((await db.user(id)) || {}).email || ''; } catch (e) { emails[id] = ''; } } return emails[id]; };
   const extra = {};
+  const tzc = {};
+  const tzOf = id => tzc[id] || 'UTC';
+  const loadTz = async id => { if (id in tzc) return; try { const p = (await db.get(`profiles?select=settings&id=eq.${id}`)) || []; const st = (p[0] && p[0].settings && p[0].settings.settings) || {}; tzc[id] = st.tzId || 'UTC'; } catch (e) { tzc[id] = 'UTC'; } };
   const alertTo = async id => {
     const list = [await ownerEmail(id)];
     try { if (!(id in extra)) { const p = (await db.get(`profiles?select=settings&id=eq.${id}`)) || []; const st = p[0] && p[0].settings && p[0].settings.settings; extra[id] = Array.isArray(st && st.alertEmails) ? st.alertEmails : []; } list.push(...extra[id]); } catch (e) { /* the account email still gets it */ }
@@ -165,7 +174,7 @@ export async function main(env, deps) {
   const unspend = async (owner, kind, src) => { if (src === 'plan' || src === 'pack') { try { await db.rpc('unspend', { o: owner, k: kind, m: month, src, n: 1 }); } catch (e) { /* ignore */ } } };
 
   /* one reply, from any channel: read it (AI or keywords), update the shipment, alert the owner when it matters */
-  const applyReply = async ({ ship, name, from, said, files, key, channel, direct }) => {
+  const applyReply = async ({ ship, name, from, said, files, key, channel, direct, btn, phone }) => {
     /* AI reading: counts against the plan's AI reads. If it is off, out of allowance, fails or is unsure, the keyword rules decide. */
     let ai = null;
     if (aiRead && (said || files.length)) {
@@ -176,6 +185,7 @@ export async function main(env, deps) {
       }
     }
     if (!said && ai && ai.transcript) said = ai.transcript;
+    await loadTz(ship.owner);
     const aiRan = !!ai;
     const pick = direct ? { status: direct, by: 'button' } : pickStatus(ai, classify(said));
     const status = pick.status;
@@ -204,6 +214,33 @@ export async function main(env, deps) {
         }
       }
     }
+    /* what each button, or an AI reading of the reply, sets in motion */
+    const finalStatus = upd.status || ship.status;
+    const portHit = !review && !locked && (btn === 'port' || (ai && ai.port_arrival && ai.confidence >= 0.6 && !direct));
+    if (portHit) {
+      const d0 = ship.data || {};
+      if (finalStatus !== 'customs_hold' && !upd.status) upd.status = 'customs_hold';
+      if (!d0.portArrival) {
+        const parts = localParts(now, tzOf(ship.owner));
+        flags.portArrival = parts.date;
+        const dm = demurrage({ portArrival: parts.date, freeDays: d0.freeDays }, now, tzOf(ship.owner));
+        await addMsg(ship, 'rep', `Port arrival recorded for ${parts.date}. Free time: ${dm.free} days, demurrage starts ${dm.startsText}.`);
+      }
+    }
+    const reply = async text => { // a free answer inside WhatsApp's 24-hour window
+      if (channel === 'whatsapp' && deps.wa && phone) { try { await deps.wa.sendText({ to: phone, body: text }); await addMsg(ship, 'sent', `Auto-reply sent by WhatsApp: "${text}"`, 'out', 'whatsapp'); } catch (e) { log('auto-reply failed:', e.message); } }
+    };
+    if (btn === 'delayed' && !locked) {
+      flags.delayAsked = iso(now);
+      await alertOwner(ship, 'late', `delayed-btn-${key}`, `Manifest: ${ship.ref} is delayed`, `${name} tapped Delayed for ${ship.ref}. We asked for the reason and the new arrival time.`);
+      await reply('Got it — please reply with the delay reason and new expected arrival time (text or voice note).');
+    }
+    if (btn === 'delivered' && !locked) {
+      flags.awaitingPod = true;
+      await reply('Thank you! Please reply with a photo of the signed Proof of Delivery (POD) or gate pass to complete this record.');
+    }
+    if (ai && ai.reason && upd.status === 'delayed') flags.delayReason = ai.reason;
+    if (ai && ai.eta) flags.aiEta = ai.eta;
     await db.patch(`shipments?id=eq.${ship.id}`, upd);
     try { await db.rpc('ship_flag', { sid: ship.id, patch: flags }); } catch (e) { /* schema20 not run yet */ }
     stat.replies++;
@@ -283,12 +320,24 @@ export async function main(env, deps) {
           said = cleanReply(r.body || '');
         }
         if (!ship || ship.archived) { await done(); continue; } // not one of ours
+        const t = ship.transporter_id ? await dir(ship) : null;
+        if (r.kind === 'image' && r.media_id && !direct && deps.wa) { // a photo is the proof of delivery
+          const img = await deps.wa.media(r.media_id);
+          const ext = /png/.test(img.mime) ? 'png' : /webp/.test(img.mime) ? 'webp' : 'jpg', d0 = ship.data || {}, sid = d0.id || ship.id;
+          const path = `${ship.owner}/${sid}/pod-${Date.now()}.${ext}`;
+          await db.upload(path, Buffer.from(img.data, 'base64'), img.mime);
+          const bytes = Math.round(img.data.length * 0.75), docs = { ...(d0.docs || {}), 'Proof of delivery': { name: `POD-${ship.ref}.${ext}`, size: bytes > 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB', bytes, type: img.mime, path, ts: now, verified: true, via: 'whatsapp' } };
+          await addMsg(ship, 'reply', 'Reply: (photo)', 'in', 'whatsapp');
+          await addMsg(ship, 'rep', `Proof of delivery received by WhatsApp from ${(t && t.name) || 'the transporter'} and saved. POD verified.`);
+          await db.patch(`shipments?id=eq.${ship.id}`, { last_reply: iso(now) });
+          try { await db.rpc('ship_flag', { sid: ship.id, patch: { docs, awaitingPod: null, unresponsive: null } }); } catch (e) { /* schema20 not run yet */ }
+          stat.replies++; await done(); continue;
+        }
         const files = [];
         if (r.media_id && !direct) {
           if (deps.wa && files.length < 1) { try { files.push(await deps.wa.media(r.media_id)); } catch (e) { log('could not fetch WhatsApp media:', e.message); } }
         }
-        const t = ship.transporter_id ? await dir(ship) : null;
-        await applyReply({ ship, name: (t && t.name) || 'the transporter', said, files, key: 'wa-' + r.wamid, channel: 'whatsapp', direct, from: r.phone ? '+' + String(r.phone).replace(/^\+/, '') : '' });
+        await applyReply({ ship, name: (t && t.name) || 'the transporter', said, files, key: 'wa-' + r.wamid, channel: 'whatsapp', direct, btn: btn ? btn[0] : undefined, phone: r.phone, from: r.phone ? '+' + String(r.phone).replace(/^\+/, '') : '' });
         await done();
       } catch (e) {
         stat.errors++; log('WhatsApp reply error:', e.message);
@@ -355,21 +404,11 @@ export async function main(env, deps) {
           }
           if (!canMail && !to) { await db.patch(`shipments?id=eq.${s.id}`, { next_checkin: nextCheckin(now, s.freq_hours) }); continue; }
           let did = false, mailLang = '';
-          if (canMail && room > 0) {
-            const mail = buildCheckin({ site, gmail, ship: s, transporter: t, profile: p });
-            const gate = await spend(s.owner, 'email');
-            if (gate.ok) { // over the plan's monthly emails and no pack left means it waits
-              try { await sendMail({ from: mail.from, to: mail.to, replyTo: mail.replyTo, subject: mail.subject, text: mail.text, html: mail.html }); }
-              catch (e) { await unspend(s.owner, 'email', gate.src); throw e; }
-              room--; did = true; mailLang = mail.lang;
-              await addMsg(s, 'sent', `Asked for an update by email to ${t.name}${mail.lang !== 'English' ? ' in ' + mail.lang : ''}`);
-            }
-          } else if (canMail) log('daily email limit reached, waiting');
           if (to) {
             const gate = await spend(s.owner, 'wa');
             if (gate.ok) {
               const lang = LCODE[t.language || (p.settings && p.settings.settings && p.settings.settings.lang) || 'English'] || 'en';
-              const send = l => deps.wa.sendCheckin({ to, lang: l, vars: [t.name, s.ref, identOf(s.data || {})], tag: replyTag(s.reply_token) });
+              const send = l => deps.wa.sendCheckin({ to, lang: l, vars: [t.name, s.ref, identOf(s.data || {})], tag: replyTag(s.reply_token), kind: (s.data || {}).mode === 'local' ? 'local' : 'sea' });
               try {
                 let wamid;
                 try { wamid = await send(lang); } catch (e) { if (lang !== 'en' && /132001|does not exist|translation/i.test(e.message)) wamid = await send('en'); else throw e; }
@@ -379,6 +418,17 @@ export async function main(env, deps) {
               } catch (e) { await unspend(s.owner, 'wa', gate.src); stat.errors++; log('WhatsApp send error:', s.ref, e.message); }
             }
           }
+          // WhatsApp first. If it is not possible (no credits left, no number, a failed send) the check-in goes by email, which is unlimited.
+          if (!did && canMail && room > 0) {
+            const mail = buildCheckin({ site, gmail, ship: s, transporter: t, profile: p });
+            const gate = await spend(s.owner, 'email');
+            if (gate.ok) { // over the plan's monthly emails and no pack left means it waits
+              try { await sendMail({ from: mail.from, to: mail.to, replyTo: mail.replyTo, subject: mail.subject, text: mail.text, html: mail.html }); }
+              catch (e) { await unspend(s.owner, 'email', gate.src); throw e; }
+              room--; did = true; mailLang = mail.lang;
+              await addMsg(s, 'sent', `Asked for an update by email to ${t.name}${mail.lang !== 'English' ? ' in ' + mail.lang : ''}`);
+            }
+          } else if (!did && canMail) log('daily email limit reached, waiting');
           if (!did) continue;
           await db.patch(`shipments?id=eq.${s.id}`, { last_checkin: iso(now), next_checkin: nextCheckin(now, s.freq_hours), ...(s.status === 'in_transit' ? { status: 'pending' } : {}) });
           stat.sent++;
@@ -386,6 +436,56 @@ export async function main(env, deps) {
       }
     }
   } catch (e) { stat.errors++; log('check-in step failed:', e.message); }
+
+  /* 3b. port free time: alert 48 and 24 hours before demurrage starts, and once it has */
+  try {
+    const rows = (await db.get('shipments?select=*&archived=eq.false&status=not.in.(delivered,cancelled)&limit=1000')) || [];
+    for (const s of rows) {
+      try {
+        const d0 = s.data || {}; if (!d0.portArrival && !d0.lastFreeDay) continue;
+        await loadTz(s.owner);
+        const dm = demurrage(d0, now, tzOf(s.owner)); if (!dm) continue;
+        const t = s.transporter_id ? await dir(s) : null;
+        const step = dm.hoursLeft <= 0 ? 0 : dm.hoursLeft <= 24 ? 24 : dm.hoursLeft <= 48 ? 48 : -1;
+        if (step < 0) continue;
+        const what = step === 0 ? `Demurrage has started on ${s.ref}` : `${s.ref}: free time ends in ${step} hours`;
+        const sent = await alertOwner(s, 'demurrage', `dem${step}-${dm.startDate}`, `Manifest: ${what}`, `${what}.\n\n${dm.label}.${identOf(d0) ? '\nContainer: ' + identOf(d0) : ''}${t ? '\nCarrier: ' + t.name : ''}\n\nMove or clear the container to avoid port charges.`);
+        if (sent) { await addMsg(s, 'warn', `${what}. ${dm.label}.`); stat.demurrage = (stat.demurrage || 0) + 1; }
+      } catch (e) { stat.errors++; log('demurrage error:', e.message); }
+    }
+  } catch (e) { stat.errors++; log('demurrage check failed:', e.message); }
+
+  /* 3c. 8:00 AM operations briefing in each workspace's own timezone, by email and WhatsApp */
+  try {
+    const profs = ((await db.get('profiles?select=id,business_name,settings&limit=2000')) || []).filter(p => p.settings && p.settings.settings);
+    for (const p of profs) {
+      try {
+        const st = p.settings.settings; if (st.briefing === false) continue;
+        const tz = st.tzId || 'UTC', lp = localParts(now, tz);
+        if (lp.hour !== (Number.isInteger(st.briefHour) ? st.briefHour : 8)) continue;
+        const key = 'brief-' + p.id, last = ((await db.get(`system_status?select=ts&key=eq.${key}`)) || [])[0];
+        if (last && localParts(Date.parse(last.ts), tz).date === lp.date) continue; // already sent today
+        const ships = (await db.get(`shipments?select=*&owner=eq.${p.id}&archived=eq.false&limit=1000`)) || [];
+        const act = ships.filter(x => !['delivered', 'cancelled'].includes(x.status));
+        const att = act.filter(x => ['delayed', 'customs_hold'].includes(x.status) || (x.data && (x.data.review || x.data.unresponsive)) || (x.status === 'pending' && x.last_checkin && now - Date.parse(x.last_checkin) > 24 * HR)).map(x => `${x.ref}: ${x.data && x.data.review ? 'reply needs review' : x.data && x.data.unresponsive ? 'carrier not responding' : (LABELS[x.status] || x.status)}`);
+        const dem = act.map(x => ({ x, d: demurrage(x.data || {}, now, tz) })).filter(y => y.d && y.d.daysLeft <= 3).map(y => `${y.x.ref}: ${y.d.label}`);
+        const dlv = ships.filter(x => x.status === 'delivered' && ((Array.isArray(x.status_log) && x.status_log.length ? Date.parse(x.status_log[x.status_log.length - 1].t) : Date.parse(x.last_reply || 0)) > now - 24 * HR)).length;
+        const text = briefingText({ biz: p.business_name, active: act.length, attention: att, demurrageList: dem, delivered: dlv, site });
+        const to = (await alertTo(p.id)).join(', ');
+        if (to) await sendMail({ from: { name: 'Manifest briefing', address: gmail }, to, subject: `Manifest briefing: ${act.length} active, ${att.length} need attention`, text });
+        const ph = normPhone(st.wa);
+        if (ph && deps.wa) {
+          const pl = await planOf(p.id);
+          if (!(pl && capOf(pl, 'wa', (deps && deps.limits) || LIMITS) <= 0)) {
+            const gate = await spend(p.id, 'wa');
+            if (gate.ok) { try { await deps.wa.sendBriefing({ to: ph, vars: [act.length, att.length, dem.length, dlv] }); } catch (e) { await unspend(p.id, 'wa', gate.src); log('briefing WhatsApp failed:', e.message); } }
+          }
+        }
+        await db.post('system_status?on_conflict=key', { key, ts: iso(now), errors: 0 }, 'resolution=merge-duplicates,return=minimal');
+        stat.briefings = (stat.briefings || 0) + 1;
+      } catch (e) { stat.errors++; log('briefing error:', e.message); }
+    }
+  } catch (e) { stat.errors++; log('briefing step failed:', e.message); }
 
   /* 4. support messages go to the founder */
   try {

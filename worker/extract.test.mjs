@@ -28,7 +28,8 @@ const req = (body, auth = 'Bearer tok') => new Request('https://x/functions/v1/e
 const run = async (w, body, auth) => { const h = makeHandler(env, w.f, () => Date.parse('2026-12-04T00:00:00Z'), async () => {}); const r = await h(req(body, auth)); return [r.status, await r.json()]; };
 
 test('cleaning keeps only safe values', () => {
-  assert.deepEqual(cleanDoc({ type: 'invoice', number: ' A  1 ', date: '2026-13-40', ref: 5 }), { type: 'Invoice', number: 'A 1', date: '', ref: '5' });
+  assert.deepEqual(cleanDoc({ type: 'invoice', number: ' A  1 ', date: '2026-13-40', ref: 5 }), { type: 'Invoice', number: 'A 1', date: '', ref: '5', lastFreeDay: '', eta: '', portArrival: '' });
+  assert.equal(cleanDoc({ type: 'arrival notice', last_free_day: '2026-12-15' }).lastFreeDay, '2026-12-15');
   assert.equal(cleanDoc({ type: 'weird thing' }).type, 'Other');
   assert.equal(cleanDoc(null).type, '');
   assert.equal(planNow({ plan: 'growth', paid: false, trial_ends: '2026-01-01T00:00:00Z' }, Date.parse('2026-12-04')), 'starter');

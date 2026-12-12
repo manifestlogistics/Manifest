@@ -392,16 +392,16 @@ const waWorld = (plan = 'growth') => {
   w.tickets = []; w.wa_sent = []; w.wa_inbox = [];
   return w;
 };
-const fakeWA = (fail) => { const sent = []; return { sent, sendCheckin: async a => { sent.push(a); if (fail && fail(a)) throw new Error(fail(a)); return 'wamid.' + sent.length; }, media: async id => ({ mime: 'audio/ogg', data: 'QQ==' }) }; };
+const fakeWA = (fail) => { const sent = [], texts = [], briefs = []; return { sent, texts, briefs, sendText: async a => { texts.push(a); return 'wamid.t'; }, sendBriefing: async a => { briefs.push(a); return 'wamid.b'; }, sendCheckin: async a => { sent.push(a); if (fail && fail(a)) throw new Error(fail(a)); return 'wamid.' + sent.length; }, media: async id => ({ mime: 'audio/ogg', data: 'QQ==' }) }; };
 const noMail = { send: async () => {} };
 
-test('WhatsApp check-in goes out in the transporter\'s language, is remembered, and email still goes too', async () => {
+test('WhatsApp check-in goes out in the transporter\'s language and is remembered; email is only the fallback', async () => {
   const db = fakeDb(waWorld()), mails = [], wa = fakeWA();
   const st = await main({ GMAIL_USER: 'gm@gmail.com' }, { db, now: NOW, mailer: { send: async m => mails.push(m) }, wa, log: () => {} });
   assert.equal(wa.sent.length, 2); assert.equal(st.wa, 2);
-  assert.deepEqual(wa.sent[0], { to: '923001234567', lang: 'ur', vars: ['Ali Transport', 'PO-1', 'MSKU1'], tag: 'aaaaaaaaaaaa' });
+  assert.deepEqual(wa.sent[0], { to: '923001234567', lang: 'ur', vars: ['Ali Transport', 'PO-1', 'MSKU1'], tag: 'aaaaaaaaaaaa', kind: 'sea' });
   assert.equal(wa.sent[1].lang, 'en'); assert.equal(wa.sent[1].to, '447700900123'); // unknown language goes out in English
-  assert.equal(mails.length, 1); // only the transporter with an email gets the email as well
+  assert.equal(mails.length, 0); // WhatsApp worked, so no email is needed
   assert.deepEqual(db.T.wa_sent.map(x => [x.shipment_id, x.phone]), [['s1', '923001234567'], ['s2', '447700900123']]);
   assert.ok(db.T.messages.some(m => m.channel === 'whatsapp' && m.kind === 'sent' && /WhatsApp to Ali/.test(m.body)));
   assert.ok(db.T.shipments.every(s => s.last_checkin === new Date(NOW).toISOString()));
@@ -460,10 +460,11 @@ test('Meta client: sends the template with button payloads, reads errors, and pr
   assert.equal(await wa.sendCheckin({ to: '923001234567', lang: 'zh', vars: ['A\nB', 'PO', ''], tag: 'abc123abc123' }), 'wamid.X');
   const [url, o] = calls[0]; const b = JSON.parse(o.body);
   assert.match(url, /\/P1\/messages$/); assert.equal(o.headers.Authorization, 'Bearer T');
-  assert.equal(b.template.language.code, 'zh_CN'); assert.equal(b.template.name, 'manifest_checkin');
+  assert.equal(b.template.language.code, 'zh_CN');
   assert.deepEqual(b.template.components[0].parameters.map(x => x.text), ['A B', 'PO', '-']);
-  assert.equal(b.template.components[2].parameters[0].payload, 's:customs:abc123abc123');
-  const r = await wa.submitTemplates('en'); assert.equal(r.length, 1); assert.equal(r[0].ok, false); assert.match(r[0].msg, /bad/);
+  assert.equal(b.template.components[1].parameters[0].payload, 's:moving:abc123abc123'); assert.equal(b.template.components[2].parameters[0].payload, 's:port:abc123abc123');
+  assert.equal(b.template.name, 'manifest_checkin_sea'); assert.equal(b.template.components.length, 4); // body + 3 buttons
+  const r = await wa.submitTemplates('en'); assert.equal(r.length, 3); assert.equal(r[0].ok, false); assert.match(r[0].msg, /bad/);
   assert.equal(Object.keys(WA_LANG).length, 22);
   for (const c of Object.keys(WA_LANG)) { const t = bodyFor(c); assert.ok(t.includes('{{1}}') && t.includes('{{2}}') && !/^\{\{|\}\}[\s.!?]*$/.test(t), c); }
   assert.equal(normPhone('+92 (300) 123-4567'), '923001234567'); assert.equal(normPhone('123'), ''); assert.equal(normPhone('0092300123456'), '92300123456');
@@ -505,4 +506,79 @@ test('silence: one polite follow-up, then the carrier is flagged unresponsive', 
   await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db: db2, now: NOW, inbox: null, mailer: { send: async m => mails2.push(m) }, log: () => {} });
   assert.ok(flags2.some(f => f.sid === 's1' && f.patch.unresponsive));
   assert.ok(mails2.some(m => m.to === 'owner@shop.com' && /not responding about PO-1/.test(m.subject)));
+});
+
+test('3-button WhatsApp: port tap records the arrival date and free time; delayed and delivered auto-reply', async () => {
+  const w = waWorld(); w.wa_sent = [];
+  w.profiles = [{ id: 'u1', business_name: 'Rahim Imports', settings: { settings: { tzId: 'Asia/Karachi', alertEmails: [] } } }];
+  w.wa_inbox = [
+    { id: 'i1', wamid: 'w1', phone: '923001234567', kind: 'button', body: 'At Port / Customs', payload: 's:port:aaaaaaaaaaaa', media_id: '', created_at: ago(0.1), handled_at: null },
+    { id: 'i2', wamid: 'w2', phone: '447700900123', kind: 'button', body: 'Delayed', payload: 's:delayed:bbbbbbbbbbbb', media_id: '', created_at: ago(0.1), handled_at: null },
+  ];
+  w.shipments.forEach(s => { s.next_checkin = ago(-50); });
+  const flags = [], wa = fakeWA(), db = fakeDb(w);
+  db.rpc = async (n, a) => { if (n === 'ship_flag') flags.push(a); return {}; };
+  await main({ GMAIL_USER: 'gm@gmail.com' }, { db, now: NOW, mailer: noMail, wa, log: () => {} });
+  assert.equal(db.T.shipments.find(s => s.id === 's1').status, 'customs_hold');
+  const f1 = flags.find(f => f.sid === 's1' && f.patch.portArrival); assert.match(f1.patch.portArrival, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(db.T.messages.some(m => /Port arrival recorded/.test(m.body) && /5 days/.test(m.body)));
+  assert.equal(db.T.shipments.find(s => s.id === 's2').status, 'delayed');
+  assert.ok(wa.texts.some(t => t.to === '447700900123' && /delay reason and new expected arrival/.test(t.body)));
+});
+
+test('a delivered tap asks for the POD, and a photo is saved as the verified proof of delivery', async () => {
+  const w = waWorld(); w.wa_sent = [{ id: 'x', shipment_id: 's1', phone: '923001234567', created_at: ago(2) }];
+  w.wa_inbox = [{ id: 'i1', wamid: 'w1', phone: '923001234567', kind: 'button', body: 'Delivered', payload: 's:delivered:aaaaaaaaaaaa', media_id: '', created_at: ago(0.2), handled_at: null },
+    { id: 'i2', wamid: 'w2', phone: '923001234567', kind: 'image', body: '', payload: '', media_id: 'img1', mime: 'image/jpeg', created_at: ago(0.1), handled_at: null }];
+  w.shipments.forEach(s => { s.next_checkin = ago(-50); });
+  const flags = [], up = [], wa = fakeWA(); wa.media = async () => ({ mime: 'image/jpeg', data: 'QUJD' });
+  const db = fakeDb(w); db.rpc = async (n, a) => { if (n === 'ship_flag') flags.push(a); return {}; }; db.upload = async (p, buf, m) => { up.push([p, buf.length, m]); };
+  await main({ GMAIL_USER: 'gm@gmail.com' }, { db, now: NOW, mailer: noMail, wa, log: () => {} });
+  assert.equal(db.T.shipments.find(s => s.id === 's1').status, 'delivered');
+  assert.ok(wa.texts.some(t => /signed Proof of Delivery/.test(t.body)));
+  assert.equal(up.length, 1); assert.match(up[0][0], /^u1\/.+\/pod-\d+\.jpg$/);
+  const pod = flags.find(f => f.patch.docs); assert.equal(pod.patch.docs['Proof of delivery'].verified, true);
+  assert.ok(db.T.messages.some(m => /POD verified/.test(m.body)));
+});
+
+test('free time maths, in the workspace timezone', async () => {
+  const { demurrage, localParts, zonedStart } = await import('./ops.mjs');
+  const now = Date.parse('2026-12-10T08:00:00Z');
+  const d = demurrage({ portArrival: '2026-12-10', freeDays: 5 }, now, 'Asia/Karachi');
+  assert.equal(d.startDate, '2026-12-15'); assert.equal(d.state, 'ok'); assert.match(d.label, /Demurrage starts Dec 15/);
+  assert.equal(zonedStart('2026-12-15', 'Asia/Karachi'), Date.parse('2026-12-14T19:00:00Z'));
+  assert.equal(demurrage({ portArrival: '2026-12-10', freeDays: 5 }, Date.parse('2026-12-14T00:00:00Z'), 'Asia/Karachi').state, 'soon');
+  assert.equal(demurrage({ portArrival: '2026-12-10' }, Date.parse('2026-12-20T00:00:00Z'), 'UTC').state, 'late');
+  assert.equal(demurrage({}, now), null);
+  assert.deepEqual(localParts(Date.parse('2026-12-10T03:30:00Z'), 'Asia/Karachi'), { date: '2026-12-10', hour: 8, minute: 30 });
+});
+
+test('demurrage alerts go out at 48 hours, 24 hours and when it starts, once each', async () => {
+  const run = async hoursBefore => {
+    const w = world(); const start = Date.parse('2026-12-15T00:00:00Z');
+    const nowX = start - hoursBefore * 3600e3;
+    w.shipments[1].data = { mode: 'import', portArrival: '2026-12-10', freeDays: 5, containerId: 'C2' }; w.shipments[1].last_checkin = new Date(nowX - 3600e3).toISOString(); w.shipments[1].last_reply = new Date(nowX - 1800e3).toISOString(); w.shipments[1].next_checkin = new Date(nowX + 99e6).toISOString();
+    const db = fakeDb(w), mails = []; db.rpc = async () => ({});
+    await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'a@x.com' }, { db, now: nowX, mailer: { send: async m => mails.push(m) }, log: () => {} });
+    return mails.filter(m => /free time ends|Demurrage has started/.test(m.subject));
+  };
+  assert.equal((await run(60)).length, 0);
+  assert.match((await run(40))[0].subject, /ends in 48 hours/);
+  assert.match((await run(10))[0].subject, /ends in 24 hours/);
+  assert.match((await run(-2))[0].subject, /Demurrage has started/);
+});
+
+test('8 AM briefing: sent once a day at 8 local time, by email and WhatsApp', async () => {
+  const w = waWorld(); w.profiles = [{ id: 'u1', business_name: 'Rahim Imports', settings: { settings: { tzId: 'Asia/Karachi', wa: '+92 300 1234567' } } }];
+  w.system_status = [];
+  const at = Date.parse('2026-12-10T03:10:00Z'); // 08:10 in Karachi
+  const db = fakeDb(w), mails = [], wa = fakeWA();
+  await main({ GMAIL_USER: 'gm@gmail.com' }, { db, now: at, mailer: { send: async m => mails.push(m) }, wa, log: () => {} });
+  assert.ok(mails.some(m => /Manifest briefing/.test(m.subject) && /Active shipments: 2/.test(m.text)));
+  assert.equal(wa.briefs.length, 1); assert.equal(wa.briefs[0].to, '923001234567');
+  const before = mails.length; await main({ GMAIL_USER: 'gm@gmail.com' }, { db, now: at + 5 * 60e3, mailer: { send: async m => mails.push(m) }, wa, log: () => {} });
+  assert.ok(!mails.slice(before).some(m => /Manifest briefing/.test(m.subject)), 'not twice');
+  const w2 = waWorld(); w2.profiles = w.profiles; w2.system_status = [];
+  const m2 = []; await main({ GMAIL_USER: 'gm@gmail.com' }, { db: fakeDb(w2), now: Date.parse('2026-12-10T10:00:00Z'), mailer: { send: async m => m2.push(m) }, wa: fakeWA(), log: () => {} });
+  assert.ok(!m2.some(m => /Manifest briefing/.test(m.subject)), 'only at 8');
 });
