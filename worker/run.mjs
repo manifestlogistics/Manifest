@@ -3,7 +3,7 @@
 import { makeAI, pickStatus } from './ai.mjs';
 import { WA_BUTTONS, normPhone } from './wa.mjs';
 import { LCODE } from './i18n.mjs';
-import { LIMITS, capOf, identOf, replyTag, effPlan, HR, LABELS, buildCheckin, tagFrom, cleanReply, classify, isAuto, isBounce, isSilent, nextCheckin, agoText, validEmail, clean } from './lib.mjs';
+import { LIMITS, capOf, identOf, replyTag, effPlan, HR, LABELS, buildCheckin, tagFrom, cleanReply, classify, isAuto, isBounce, isSilent, needsReview, nextCheckin, agoText, validEmail, clean } from './lib.mjs';
 
 export function makeDb(url, key, f = globalThis.fetch) {
   const legacy = String(key).startsWith('eyJ');
@@ -165,7 +165,7 @@ export async function main(env, deps) {
   const unspend = async (owner, kind, src) => { if (src === 'plan' || src === 'pack') { try { await db.rpc('unspend', { o: owner, k: kind, m: month, src, n: 1 }); } catch (e) { /* ignore */ } } };
 
   /* one reply, from any channel: read it (AI or keywords), update the shipment, alert the owner when it matters */
-  const applyReply = async ({ ship, name, said, files, key, channel, direct }) => {
+  const applyReply = async ({ ship, name, from, said, files, key, channel, direct }) => {
     /* AI reading: counts against the plan's AI reads. If it is off, out of allowance, fails or is unsure, the keyword rules decide. */
     let ai = null;
     if (aiRead && (said || files.length)) {
@@ -176,22 +176,36 @@ export async function main(env, deps) {
       }
     }
     if (!said && ai && ai.transcript) said = ai.transcript;
+    const aiRan = !!ai;
     const pick = direct ? { status: direct, by: 'button' } : pickStatus(ai, classify(said));
     const status = pick.status;
     const locked = ['delivered', 'cancelled'].includes(ship.status);
+    const who = from ? `${name} (${from})` : name;
+    const when = new Date(now).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
     await addMsg(ship, 'reply', `Reply: "${said || (files.length ? '(voice note or attachment)' : '(no text)')}"`, 'in', channel);
     if (ai && ai.summary) await addMsg(ship, 'rep', `AI read: ${ai.summary}${ai.eta ? ' ETA: ' + ai.eta + '.' : ''}${ai.location ? ' Location: ' + ai.location + '.' : ''}`);
     const upd = { last_reply: iso(now) };
-    if (!locked && (said || pick.by === 'ai')) {
-      upd.status = status;
-      if (status !== ship.status) {
-        if (status === 'delayed' || status === 'customs_hold') {
-          await addMsg(ship, 'warn', `Status changed to ${LABELS[status]}, based on the reply`);
-          await alertOwner(ship, 'late', `${status}-${iso(now).slice(0, 13)}`, `Manifest: ${ship.ref} is ${LABELS[status].toLowerCase()}`, `${name} replied about ${ship.ref}:\n"${said}"\n\nWe marked it as ${LABELS[status]}.`);
-        } else if (status === 'delivered') await addMsg(ship, 'rep', 'Marked as Delivered');
+    const flags = { unresponsive: null };
+    const review = !direct && !locked && needsReview(said, ai, aiRan);
+    if (review) {
+      // too vague to act on: keep the status as it is and ask a person to decide
+      flags.review = { ts: iso(now), said: String(said || '').slice(0, 400), from: who, suggest: ai && ai.status && ai.status !== 'unclear' ? ai.status : null };
+      await addMsg(ship, 'warn', `Needs review: the reply from ${who} was not clear enough to act on. Status left as ${LABELS[ship.status] || ship.status}.`);
+      await alertOwner(ship, 'review', `review-${key}`, `Manifest: please check the reply about ${ship.ref}`, `${who} replied about ${ship.ref}:\n"${said}"\n\nIt was not clear enough for us to change the status. Open Manifest to approve a status or choose another one.`);
+    } else {
+      flags.review = null;
+      if (!locked && (said || pick.by === 'ai' || pick.by === 'button')) {
+        upd.status = status;
+        if (status !== ship.status) {
+          await addMsg(ship, status === 'delayed' || status === 'customs_hold' ? 'warn' : 'rep', `Status changed to ${LABELS[status]}, based on ${pick.by === 'button' ? 'a button reply' : 'a reply'} from ${who} at ${when}: "${String(said || '').slice(0, 160)}"`);
+          if (status === 'delayed' || status === 'customs_hold') {
+            await alertOwner(ship, 'late', `${status}-${iso(now).slice(0, 13)}`, `Manifest: ${ship.ref} is ${LABELS[status].toLowerCase()}`, `${name} replied about ${ship.ref}:\n"${said}"\n\nWe marked it as ${LABELS[status]}.`);
+          }
+        }
       }
     }
     await db.patch(`shipments?id=eq.${ship.id}`, upd);
+    try { await db.rpc('ship_flag', { sid: ship.id, patch: flags }); } catch (e) { /* schema20 not run yet */ }
     stat.replies++;
   };
 
@@ -247,7 +261,7 @@ export async function main(env, deps) {
           stat.bounces++; await finish(m); continue;
         }
         if (isAuto(m)) { await finish(m); continue; }
-        await applyReply({ ship, name, said: cleanReply(m.text), files: Array.isArray(m.files) ? m.files : [], key: m.messageId || m.uid, channel: 'email' });
+        await applyReply({ ship, name, said: cleanReply(m.text), files: Array.isArray(m.files) ? m.files : [], key: m.messageId || m.uid, channel: 'email', from: (m.from && (m.from.address || m.from)) ? String(m.from.address || m.from).replace(/^.*<|>.*$/g, '') : '' });
         stat.replies++; await finish(m);
       } catch (e) { stat.errors++; log('reply error:', e.message); }
     }
@@ -274,7 +288,7 @@ export async function main(env, deps) {
           if (deps.wa && files.length < 1) { try { files.push(await deps.wa.media(r.media_id)); } catch (e) { log('could not fetch WhatsApp media:', e.message); } }
         }
         const t = ship.transporter_id ? await dir(ship) : null;
-        await applyReply({ ship, name: (t && t.name) || 'the transporter', said, files, key: 'wa-' + r.wamid, channel: 'whatsapp', direct });
+        await applyReply({ ship, name: (t && t.name) || 'the transporter', said, files, key: 'wa-' + r.wamid, channel: 'whatsapp', direct, from: r.phone ? '+' + String(r.phone).replace(/^\+/, '') : '' });
         await done();
       } catch (e) {
         stat.errors++; log('WhatsApp reply error:', e.message);
@@ -283,23 +297,47 @@ export async function main(env, deps) {
     }
   } catch (e) { if (!/wa_inbox/.test(String(e.message))) { stat.errors++; } log('WhatsApp inbox not read (run schema19.sql if you use WhatsApp):', String(e.message).slice(0, 120)); }
 
-  /* 2. replies that never came */
+  let room = 0; // emails we may still send today (stay well under Gmail's daily limit)
+  try { room = Math.max(0, 420 - ((await db.get(`messages?select=id&kind=eq.sent&created_at=gte.${encodeURIComponent(iso(now - 24 * HR))}&limit=1000`)) || []).length); } catch (e) { room = 0; }
+
+  /* 2. silence: one polite follow-up after X hours, then "Unresponsive carrier" after Y hours (both set in Settings) */
   try {
-    const rows = await db.get(`shipments?select=*&archived=eq.false&status=not.in.(delivered,cancelled)&last_checkin=lt.${encodeURIComponent(iso(now - 24 * HR))}&limit=500`);
-    for (const s of rows || []) {
+    const rows = (await db.get(`shipments?select=*&archived=eq.false&status=not.in.(delivered,cancelled)&last_checkin=lt.${encodeURIComponent(iso(now - 2 * HR))}&limit=500`)) || [];
+    const oids = [...new Set(rows.map(x => x.owner))];
+    const prs = oids.length ? (await db.get(`profiles?select=id,business_name,settings&id=in.${inList(oids)}`)) || [] : [];
+    for (const s of rows) {
       try {
-        if (!isSilent(s, now)) continue;
+        const asked = new Date(s.last_checkin).getTime();
+        if (s.last_reply && new Date(s.last_reply).getTime() >= asked) continue; // they answered
+        const p = prs.find(x => x.id === s.owner) || {}, st = (p.settings && p.settings.settings) || {};
+        const fu = Math.min(168, Math.max(2, Number(st.followH) || 12)), ur = Math.min(336, Math.max(fu + 1, Number(st.unrespH) || 36));
+        const el = now - asked, data = s.data || {};
         const t = s.transporter_id ? await dir(s) : null; const name = (t && t.name) || 'the transporter';
-        const sent = await alertOwner(s, 'silent', 'asked-' + s.last_checkin, `Manifest: no reply about ${s.ref}`, `${name} has not replied about ${s.ref} for ${agoText(now - new Date(s.last_checkin).getTime())}.\n\nYou may want to call them.`);
-        if (sent) { await addMsg(s, 'warn', `No reply from ${name} for ${agoText(now - new Date(s.last_checkin).getTime())}. You may want to call them.`); stat.silent++; }
+        if (el >= fu * HR && data.followUp !== s.last_checkin) {
+          let sentFu = false;
+          if (t && validEmail(t.email) && room > 0) {
+            const gate = await spend(s.owner, 'email');
+            if (gate.ok) {
+              const mail = buildCheckin({ site, gmail, ship: s, transporter: t, profile: p });
+              try { await sendMail({ from: mail.from, to: mail.to, replyTo: mail.replyTo, subject: 'Reminder: ' + mail.subject, text: 'Just a polite reminder, we have not heard back yet.\n\n' + mail.text, html: mail.html }); sentFu = true; room--; }
+              catch (e) { await unspend(s.owner, 'email', gate.src); throw e; }
+              await addMsg(s, 'sent', `Sent a polite follow-up to ${name}, no reply after ${agoText(el)}`);
+            }
+          }
+          try { await db.rpc('ship_flag', { sid: s.id, patch: { followUp: s.last_checkin } }); } catch (e) { /* schema20 not run yet */ }
+          if (sentFu) stat.followups = (stat.followups || 0) + 1;
+        }
+        if (el >= ur * HR && !(data.unresponsive && data.unresponsive.since === s.last_checkin)) {
+          try { await db.rpc('ship_flag', { sid: s.id, patch: { unresponsive: { since: s.last_checkin, ts: iso(now) } } }); } catch (e) { /* schema20 not run yet */ }
+          const sent = await alertOwner(s, 'silent', 'asked-' + s.last_checkin, `Manifest: ${name} is not responding about ${s.ref}`, `${name} has not replied about ${s.ref} for ${agoText(el)}, even after a follow-up.\n\nWe marked this shipment as an unresponsive carrier. You may want to call them.`);
+          if (sent) { await addMsg(s, 'warn', `Unresponsive carrier: no reply from ${name} for ${agoText(el)}. You may want to call them.`); stat.silent++; }
+        }
       } catch (e) { stat.errors++; log('silence error:', e.message); }
     }
   } catch (e) { stat.errors++; log('silence check failed:', e.message); }
 
   /* 3. check-ins that are due */
   try {
-    const dayCount = ((await db.get(`messages?select=id&kind=eq.sent&created_at=gte.${encodeURIComponent(iso(now - 24 * HR))}&limit=1000`)) || []).length;
-    let room = Math.max(0, 420 - dayCount); // stay well under Gmail's daily limit
     const due = (await db.get(`shipments?select=*&archived=eq.false&status=not.in.(delivered,cancelled)&next_checkin=lte.${encodeURIComponent(iso(now))}&order=next_checkin.asc&limit=60`)) || [];
     if (due.length) {
       const tids = [...new Set(due.map(s => s.transporter_id).filter(Boolean))], oids = [...new Set(due.map(s => s.owner))];

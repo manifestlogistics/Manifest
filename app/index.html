@@ -589,7 +589,7 @@ function usageCard(){const k=S.settings.plan||'starter',cap=CAPS[k];if(!SESS)ret
  ${packs.length?`<h2 style="margin:22px 0 10px">Need more? Add a pack</h2><div class="card"><div class="list">${packs.map(p=>`<div class="li"><div><div style="font-weight:600">${esc(p.name)}</div><div class="xs mute">Never expires. Used after your monthly amount.</div></div><button class="btn sm" onclick="packAsk('${p.id}')">${money(p.usd)}</button></div>`).join('')}</div></div>`:''}`}
 function packAsk(id){const p=PACKS.find(x=>x.id===id);openModal(`<h2>${esc(p.name)}</h2><p class="mute" style="margin:8px 0 14px">Packs cost ${money(p.usd)} and never expire. Online payment is not open yet. Tap below and we will set it up for you by email.</p><div style="display:flex;gap:8px"><button class="btn" style="flex:1" onclick="closeModal()">Not now</button><button class="btn pri" style="flex:1" onclick="packSend('${p.id}')">Request this pack</button></div>`)}
 function packSend(id){const p=PACKS.find(x=>x.id===id);closeModal();ticket('Pack request: '+p.name,'Billing','Low','Wants to buy: '+p.name+' ('+money(p.usd)+')');toast('Thanks! We will email you to set up your pack.')}
-const ST={in_transit:['On the way','b-blue'],delayed:['Delayed','b-red'],customs_hold:['Held at customs','b-amber'],delivered:['Delivered','b-green'],pending:['Waiting for reply','b-gray'],cancelled:['Cancelled','b-gray']};
+const ST={in_transit:['On the way','b-blue'],delayed:['Delayed','b-red'],customs_hold:['Held at customs','b-amber'],delivered:['Delivered','b-green'],pending:['Awaiting reply','b-gray'],cancelled:['Cancelled','b-gray']};
 const FREQ={'12h':'Every 12 hours',daily:'Daily','3d':'Every 3 days',weekly:'Weekly'};
 const FREQMS={'12h':12*HR,daily:DAY,'3d':3*DAY,weekly:7*DAY};
 const ROLES={owner:'Owner',admin:'Admin',operator:'Can add and edit',viewer:'View only'};
@@ -710,7 +710,7 @@ function spark(a,col){const w=78,h=30,n=a.length,m=Math.max(1,...a);const pts=a.
 function trend(cur,prev,upGood,what){let c='flat',t;if(!cur&&!prev)t='No change vs last week';else if(!prev){t='New this week';c=upGood?'good':'bad'}else{const pc=Math.round((cur-prev)/prev*100);if(pc===0)t='Same as last week';else{t=(pc>0?'↑ ':'↓ ')+Math.abs(pc)+'% vs last week';c=(pc>0)===upGood?'good':'bad'}}
  return`<span class="trend ${c}">${t}</span>`}
 /* notifications */
-const NMETA={reply:['Transporter replied','reply'],sent:['Update request sent','sent'],warn:['Needs attention','warn']};
+const NMETA={reply:['Carrier reply received','reply'],sent:['Check-in sent','sent'],warn:['Needs attention','warn']};
 function notifList(){const o=[];active().forEach(sh=>sh.tl.forEach(e=>{if(NMETA[e.type]&&Date.now()-e.ts<14*DAY)o.push({...e,id:sh.id,ref:sh.ref})}));return o.sort((a,b)=>b.ts-a.ts).slice(0,40)}
 function unreadN(){const seen=S.notifSeen||0;return notifList().filter(e=>e.ts>seen&&e.type!=='sent').length}
 function openNotifs(f,q){if(f===undefined){V.seenPrev=S.notifSeen||0;S.notifSeen=Date.now();save();render();f='both';V.nq=''}
@@ -981,24 +981,73 @@ function vDash(){
  const delayed=act.filter(s=>s.status==='delayed'||s.status==='customs_hold').length;
  const pct=act.length?Math.round(delayed/act.length*100):0;
  const rs=all.filter(s=>s.respHrs!=null);const avg=rs.length?rs.reduce((a,s)=>a+s.respHrs,0)/rs.length:null;
- const need=act.filter(s=>['delayed','customs_hold'].includes(s.status)||(s.status==='pending'&&Date.now()-s.last>DAY));
+ const needScore=s=>s.review?3:s.unresponsive?2:1;
+ const need=act.filter(s=>s.review||s.unresponsive||['delayed','customs_hold'].includes(s.status)||(s.status==='pending'&&Date.now()-s.last>DAY)).sort((a,b)=>needScore(b)-needScore(a));
+ const urgent=need.some(s=>s.review||s.unresponsive);
  const mc=monthCount(),lim=plan().limit,h=new Date().getHours(),g=h<12?'Good morning':h<18?'Good afternoon':'Good evening';
  const first=esc((S.user.name||'there').split(' ')[0]);
  const actv=buckets(()=>true,14),wrn=buckets(e=>e.type==='warn',14),rpl=buckets(e=>e.type==='reply',14);
  const feed=all.flatMap(s=>s.tl.map(e=>({...e,ref:s.ref,id:s.id}))).sort((a,b)=>b.ts-a.ts).slice(0,6);
  const sum=act.length?`${act.length} shipment${act.length===1?'':'s'} in progress${need.length?`. ${need.length} ${need.length===1?'needs':'need'} your attention.`:'. Nothing needs you right now.'}`:'No shipments in progress yet.';
+ const attnCard=` <div class="card" style="margin-bottom:14px"><h2 style="margin-bottom:4px">Needs your attention</h2><p class="sm mute" style="margin-bottom:6px">Replies to check, carriers who are not responding, late shipments and shipments held at customs.</p>
+ ${need.length?`<div class="list">${need.map(attnRow).join('')}</div>`:`<div class="empty"><b>No action needed.</b>Anything late, unclear or unanswered will show up here.</div>`}</div>`;
+ const ob=(!all.length||(!S.settings.obHide&&!obDone()))?obCard():'';
  return`<div class="hello" style="margin-bottom:14px"><h1>${g}, ${first}</h1><div class="sm mute" style="margin-top:2px">${sum} ${tzb()}</div></div>
+ ${ob}${urgent?attnCard:''}
  <div class="metrics">
   <div class="card metric tap" role="button" tabindex="0" onclick="kpi('prog')"><div class="lab">Shipments in progress</div><div class="mrow"><div class="n tnum">${act.length}</div>${spark(actv.slice(7),'#2563EB')}</div>${trend(actv.slice(7).reduce((x,y)=>x+y,0),actv.slice(0,7).reduce((x,y)=>x+y,0),true)}</div>
   <div class="card metric tap" role="button" tabindex="0" onclick="kpi('late')"><div class="lab">Running late</div><div class="mrow"><div class="n tnum" style="color:${pct>=40?'var(--red-tx)':pct>=20?'var(--amber-tx)':'inherit'}">${delayed}</div>${spark(wrn.slice(7),pct>=40?'#DC2626':pct>=20?'#F59E0B':'#10B981')}</div><div class="risk" title="Risk level">${[1,2,3,4,5].map(i=>`<i class="${pct>=i*20-19?(pct>=40?'r':pct>=20?'a':'g'):''}"></i>`).join('')}</div>${trend(wrn.slice(7).reduce((x,y)=>x+y,0),wrn.slice(0,7).reduce((x,y)=>x+y,0),false)}</div>
   <div class="card metric tap" role="button" tabindex="0" onclick="kpi('reply')"><div class="lab">Usually replies in</div><div class="mrow"><div class="n tnum" style="font-size:${avg==null?'16px':'24px'}">${avg==null?'No replies yet':avg<1?'Under 1 hour':(Math.round(avg*10)/10)+' hours'}</div>${spark(rpl.slice(7),'#2563EB')}</div>${trend(rpl.slice(7).reduce((x,y)=>x+y,0),rpl.slice(0,7).reduce((x,y)=>x+y,0),true)}</div>
   <div class="card metric tap" role="button" tabindex="0" onclick="kpi('month')"><div class="lab">Active shipments</div><div class="mrow"><div class="n tnum">${mc}</div></div></div>
  </div>
- <div class="card" style="margin-bottom:14px"><h2 style="margin-bottom:4px">Needs your attention</h2><p class="sm mute" style="margin-bottom:6px">Late shipments, shipments held at customs, and transporters who haven't replied.</p>
- ${need.length?`<div class="list">${need.map(s=>`<div class="li"><div style="min-width:0"><div style="font-weight:600">${esc(s.ref)} ${badge(s.status)}</div><div class="sm mute">${esc(tp(s).name)}${s.status==='pending'?' · no reply for '+ago(s.last).replace(' ago',''):''}</div></div><div style="display:flex;gap:8px"><button class="btn sm" onclick="checkIn(${s.id})">Ask now</button><button class="btn sm" onclick="go('shipments');V.open=${s.id};render()">Open</button></div></div>`).join('')}</div>`:`<div class="empty"><b>All good for now!</b>Anything late, or any transporter who goes quiet, will show up here.</div>`}</div>`;
+${urgent?'':attnCard}
+`;
 }
+
+/* ============ trust: receipts, review, silence ============ */
+const REVQ=['in_transit','customs_hold','delayed','delivered'];
+function attnRow(s){
+ const open=`<button class="btn sm" onclick="go('shipments');V.open=${s.id};render()">Open</button>`;
+ if(s.review){const r=s.review,sg=r.suggest&&ST[r.suggest]?r.suggest:null;
+  return`<div class="li attn" style="flex-wrap:wrap;gap:10px"><div style="min-width:0;flex:1 1 260px"><div style="font-weight:600">${esc(s.ref)} <span class="badge b-amber"><i class="sd"></i>Needs review</span></div><div class="sm mute">${esc(r.from||tp(s).name)}${r.ts?' · '+fts(Date.parse(r.ts)):''}</div><div class="sm" style="border-left:3px solid var(--line);padding-left:10px;margin-top:6px;word-break:break-word">“${esc(r.said||'(voice note or attachment)')}”</div><div class="xs mute" style="margin-top:6px">Not clear enough to act on, so the status is still ${ST[s.status]?ST[s.status][0]:s.status}.</div></div><div style="display:flex;gap:6px;flex-wrap:wrap;flex:1 1 220px;align-content:flex-start">${sg?`<button class="btn pri sm" onclick="reviewSet(${s.id},'${sg}')">Approve: ${ST[sg][0]}</button>`:''}${REVQ.filter(k=>k!==sg&&k!==s.status).map(k=>`<button class="btn sm" onclick="reviewSet(${s.id},'${k}')">${ST[k][0]}</button>`).join('')}<button class="btn sm" onclick="reviewSet(${s.id},'')">Keep as is</button></div></div>`}
+ if(s.unresponsive){const t=tp(s);
+  return`<div class="li attn"><div style="min-width:0"><div style="font-weight:600">${esc(s.ref)} <span class="badge b-red"><i class="sd"></i>Unresponsive carrier</span></div><div class="sm mute">${esc(t.name)} has not replied since ${fts(Date.parse(s.unresponsive.since)||s.last)}, even after a follow-up.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap">${t.phone?`<a class="btn sm" href="tel:${esc(String(t.phone).replace(/[^+\d]/g,''))}">Call</a>`:''}<button class="btn sm" onclick="checkIn(${s.id})">Request update</button>${open}</div></div>`}
+ return`<div class="li"><div style="min-width:0"><div style="font-weight:600">${esc(s.ref)} ${badge(s.status)}</div><div class="sm mute">${esc(tp(s).name)}${s.status==='pending'?' · no reply for '+ago(s.last).replace(' ago',''):''}</div></div><div style="display:flex;gap:8px"><button class="btn sm" onclick="checkIn(${s.id})">Request update</button>${open}</div></div>`}
+function reviewSet(id,k){if(blocked())return;const s=byId(id);if(!s||!s.review)return;const r=s.review,q=String(r.said||'').slice(0,120);
+ if(k&&k!==s.status){s.status=k;if(k==='delayed'||k==='customs_hold')s.hadDelay=true}
+ s.tl.unshift({by:S.user.email,ts:Date.now(),type:k==='delayed'||k==='customs_hold'?'warn':'rep',text:(k?'Status set to '+ST[k][0]:'Status kept as '+ST[s.status][0])+' by '+S.user.name+' after reviewing the reply from '+(r.from||'the transporter')+': "'+q+'"'});
+ delete s.review;save();toast(k?s.ref+' set to '+ST[k][0]:'Status kept');render()}
+function flagBanner(s){let h='';
+ if(s.review)h+=`<div class="card" style="background:var(--amber-bg);border-color:var(--line);margin-bottom:12px"><b>Needs review</b><div class="sm" style="margin:4px 0 8px">${esc(s.review.from||tp(s).name)} wrote: “${esc(s.review.said||'(voice note or attachment)')}”</div><div style="display:flex;gap:6px;flex-wrap:wrap">${REVQ.map(k=>`<button class="btn sm ${k===s.review.suggest?'pri':''}" onclick="reviewSet(${s.id},'${k}')">${k===s.review.suggest?'Approve: ':''}${ST[k][0]}</button>`).join('')}<button class="btn sm" onclick="reviewSet(${s.id},'')">Keep as is</button></div></div>`;
+ if(s.unresponsive)h+=`<div class="card" style="background:var(--red-bg);border-color:var(--line);margin-bottom:12px"><b>Unresponsive carrier</b><div class="sm" style="margin-top:4px">No reply since ${fts(Date.parse(s.unresponsive.since)||s.last)}, even after a follow-up. A call is the quickest way to get an answer.</div></div>`;
+ return h}
+function custCard(s,can){const link='https://manifestlogistics.app/track/?t='+(s.token||'');
+ return`<div class="card" style="margin-top:12px"><div class="ins-h"><h3>Customer view</h3><a class="xs" href="${link}" target="_blank" rel="noopener">Preview</a></div><p class="xs mute" style="margin:0 0 10px">Your customer sees the status, a timeline, the note and the ETA below. Internal messages, replies and audit entries are never shown.</p>
+ <div class="field"><label for="cv-n">Note for your customer (optional)</label><input id="cv-n" type="text" maxlength="160" value="${esc(s.pubNote||'')}" placeholder="Like: In transit, updated ETA 15 Dec" ${can?'':'disabled'}></div>
+ <div class="field"><label for="cv-e">ETA for your customer (optional)</label><input id="cv-e" type="date" value="${esc(s.pubEta||'')}" ${can?'':'disabled'}></div>
+ ${can?`<button class="btn sm" onclick="saveCust(${s.id})">Save customer view</button>`:''}</div>`}
+function saveCust(id){if(blocked())return;const s=byId(id);if(!s)return;s.pubNote=$('#cv-n').value.trim().slice(0,160);s.pubEta=$('#cv-e').value||'';save();toast('Customer view saved');render()}
+const docNums=s=>(S.vault||[]).filter(d=>d.sid===s.id).map(d=>d.number).filter(Boolean);
+/* ============ getting started ============ */
+const obSteps=()=>{const sh=S.shipments.filter(x=>!x.deletedAt);return[
+ ['Add your first shipment',sh.length>0,'<button class="btn sm pri" onclick="addMenu()">Add shipment</button>'],
+ ['Send a test check-in',sh.some(x=>x.asked||x.tl.some(e=>e.type==='sent'&&!/queued|started/i.test(e.text))||x.testAsked),sh.length?`<button class="btn sm" onclick="obTest()">Send test check-in</button>`:'<span class="xs mute">Add a shipment first</span>'],
+ ['Share the live tracking link',!!S.settings.obShared,sh.length?`<button class="btn sm" onclick="obShare()">Copy tracking link</button>`:'<span class="xs mute">Add a shipment first</span>']]};
+const obDone=()=>obSteps().every(x=>x[1]);
+function obCard(){const st=obSteps(),n=st.filter(x=>x[1]).length,none=!S.shipments.filter(x=>!x.deletedAt).length;
+ return`<div class="card" style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h2 style="margin-bottom:2px">Get started</h2><div class="sm mute">${n} of 3 done. It takes about two minutes.</div></div>${none?'':'<button class="btn sm" onclick="S.settings.obHide=true;save();render()">Hide</button>'}</div>
+ <div class="list" style="margin-top:8px">${st.map(([t,d,b],i)=>`<div class="li"><div style="display:flex;gap:10px;align-items:center"><span class="badge ${d?'b-green':'b-gray'}">${d?'✓':i+1}</span><span style="font-weight:600${d?';text-decoration:line-through;color:var(--mute)':''}">${t}</span></div>${d?'':b}</div>`).join('')}</div>
+ ${none?`<div style="margin-top:12px"><button class="btn" onclick="loadSample()">Load a sample shipment</button><span class="xs mute" style="display:block;margin-top:6px">Adds one example with a transporter reply, so you can see how it works. You can delete it any time.</span></div>`:''}</div>`}
+function loadSample(){if(blocked())return;let d=S.dir.find(x=>x.sample);
+ if(!d){d={id:'t'+(S.dir.length+1)+'s',kind:'transporter',name:'Sample Transporter',email:S.user.email||'',phone:'',lang:'English',sample:true};S.dir.push(d)}
+ const n=Date.now(),h=3600e3;
+ S.shipments.unshift({ref:'SAMPLE-001',supplier:'Sample Supplier Co.',mode:'import',transporter:d.id,freq:'3d',channel:'email',containerId:'MSKU0000001',bol:'SAMPLEBL0001',origin:'Shanghai',dest:'Karachi',assignee:S.user.email,id:S.nextId++,status:'customs_hold',archived:false,deletedAt:null,respHrs:3,hadDelay:true,last:n-2*h,next:n+3*24*h,created:n-3*24*h,asked:true,sample:true,pubNote:'Customs examination booked. Updated ETA in 2 days.',
+  tl:[{ts:n-2*h,type:'warn',text:'Status changed to Held at customs, based on a reply from Sample Transporter at '+fts(n-2*h)+': "Container reached the port gate. Customs exam booked for Monday."'},{ts:n-2*h-1000,type:'rep',text:'AI read: Container at the port gate, waiting for a customs examination.'},{ts:n-2*h-2000,type:'reply',text:'Reply: "Container reached the port gate. Customs exam booked for Monday."'},{ts:n-5*h,type:'sent',text:'Asked for an update by email to Sample Transporter'},{ts:n-3*24*h,type:'rep',text:'Tracking started'}]});
+ save();V.tab='shipments';V.open=S.shipments[0].id;toast('Sample shipment added');render()}
+function obTest(){const sh=S.shipments.find(x=>!x.deletedAt&&!x.archived);if(!sh)return;const t=tp(sh);if(!t.email){toast('Add an email for '+t.name+' in Contacts first');return}sh.testAsked=true;checkIn(sh.id)}
+function obShare(){const sh=S.shipments.find(x=>!x.deletedAt&&!x.archived&&x.token);if(!sh){toast('Your tracking link is ready after the shipment is saved. Try again in a moment.');return}S.settings.obShared=true;save();copy('https://manifestlogistics.app/track/?t='+sh.token);render()}
 /* ============ shipments ============ */
-const FILTERS=[['all','All'],['delayed','Delayed'],['in_transit','On the way'],['pending','Waiting for reply']];
+const FILTERS=[['all','All'],['delayed','Delayed'],['in_transit','On the way'],['pending','Awaiting reply']];
 function filtered(){
  const q=V.q.trim().toLowerCase();
  return active().filter(s=>!s.archived&&!['cancelled'].includes(s.status)||false).filter(s=>!V.asg||asg(s).toLowerCase()===V.asg.toLowerCase()).filter(s=>{
@@ -1006,7 +1055,7 @@ function filtered(){
   if(V.filter==='delayed'&&!['delayed','customs_hold'].includes(s.status))return false;
   if(V.filter==='in_transit'&&s.status!=='in_transit')return false;
   if(V.filter==='pending'&&s.status!=='pending')return false;
-  if(q&&![s.ref,s.supplier,ident(s),s.bol,s.driver,tp(s).name,s.origin,s.dest,s.zone].join(' ').toLowerCase().includes(q))return false;
+  if(q&&![s.ref,s.supplier,ident(s),s.bol,s.driver,tp(s).name,s.origin,s.dest,s.zone,s.containerId,docNums(s).join(' ')].join(' ').toLowerCase().includes(q))return false;
   return fmatch(s)})}
 function fbarHtml(){const f=F(),uniq=a=>[...new Set(a.filter(Boolean))].sort(),all=active();
  const sel=(k,opts,lab)=>`<select aria-label="${lab}" class="${f[k]?'on':''}" onchange="fset('${k}',this.value)"><option value="">${lab}: Any</option>${opts.map(o=>`<option value="${esc(o[0])}" ${f[k]===o[0]?'selected':''}>${esc(o[1])}</option>`).join('')}</select>`;
@@ -1015,7 +1064,7 @@ function fbarHtml(){const f=F(),uniq=a=>[...new Set(a.filter(Boolean))].sort(),a
  <select aria-label="Delay status" onchange="fset('delay',this.value)"><option value="">Delay status: Any</option><option value="ok" ${f.delay==='ok'?'selected':''}>On time</option><option value="late" ${f.delay==='late'?'selected':''}>Late or held</option><option value="quiet" ${f.delay==='quiet'?'selected':''}>No reply yet</option></select>
  <select aria-label="Status" onchange="if(this.value)fset('status',this.value)"><option value="">Status: ${f.status.length?f.status.length+' picked':'Any'}</option>${stl.map(([k,[l]])=>`<option value="${k}">${f.status.includes(k)?'✓ ':''}${l}</option>`).join('')}</select>
  <input type="date" aria-label="From date" value="${f.from}" onchange="fset('from',this.value)"><span class="xs mute">to</span><input type="date" aria-label="To date" value="${f.to}" onchange="fset('to',this.value)">${tzb()}<span class="sp"></span>${fcount()?`<button class="btn sm" onclick="V.f=F0();render()">Clear ${fcount()}</button>`:''}</div>`}
-const KCOLS=[['pending','Waiting for reply'],['in_transit','On the way'],['customs_hold','Held at customs'],['delayed','Delayed'],['delivered','Delivered']];
+const KCOLS=[['pending','Awaiting reply'],['in_transit','On the way'],['customs_hold','Held at customs'],['delayed','Delayed'],['delivered','Delivered']];
 function kanban(list){return`<div class="kb">${KCOLS.map(([k,l])=>{const items=list.filter(x=>x.status===k);return`<div class="kcol" ondragover="event.preventDefault();this.classList.add('over')" ondragleave="this.classList.remove('over')" ondrop="dropCard(event,'${k}')"><h4>${l}<span>${items.length}</span></h4>${items.map(x=>`<div class="kcard ${V.open===x.id?'act':''}" draggable="true" ondragstart="event.dataTransfer.setData('text/plain','${x.id}')" onclick="openShip(${x.id})"><div style="display:flex;justify-content:space-between;gap:6px"><b>${esc(x.ref)}</b><input type="checkbox" aria-label="Select ${esc(x.ref)}" ${V.sel.has(x.id)?'checked':''} onclick="event.stopPropagation()" onchange="tog(${x.id})"></div><div class="sm mute">${esc(x.supplier)}</div><div class="id">${esc(ident(x))}</div><div class="xs mute" style="margin-top:4px">${esc(route(x))}</div><div class="xs mute" style="margin-top:6px;display:flex;justify-content:space-between"><span>${esc(tp(x).name)}</span><span>${x.status==='delivered'?'Done':ago(nextCheck(x))}</span></div></div>`).join('')||'<div class="xs mute" style="padding:10px 4px">Nothing here</div>'}</div>`}).join('')}</div>`}
 function dropCard(e,k){e.preventDefault();e.currentTarget.classList.remove('over');const id=+e.dataTransfer.getData('text/plain'),sh=byId(id);if(!sh||sh.status===k||blocked())return;sh.status=k;if(k==='delayed'||k==='customs_hold')sh.hadDelay=true;sh.tl.unshift({by:S.user.email,ts:Date.now(),type:k==='delayed'||k==='customs_hold'?'warn':'rep',text:'Status changed to '+ST[k][0]+' by '+S.user.name});save();toast(sh.ref+' moved to '+ST[k][0]);render()}
 function setView(v){V.view=v;try{localStorage.setItem('manifest_view',v)}catch(e){}render()}
@@ -1028,7 +1077,7 @@ function vShip(){
  const th=`<thead><tr><th style="width:36px"><input type="checkbox" aria-label="Select all" onchange="selAll(this.checked)" ${list.length&&list.every(s=>V.sel.has(s.id))?'checked':''}></th><th>Order</th><th>${L?'Vehicle':'Container'}</th><th>Transporter</th><th>Status</th><th>Next ask</th><th style="width:44px"></th></tr></thead>`;
  const rows=list.map(s=>`<tr class="rw ${V.open===s.id?'act':''}" onclick="openShip(${s.id})"><td onclick="event.stopPropagation()"><input type="checkbox" aria-label="Select ${esc(s.ref)}" ${V.sel.has(s.id)?'checked':''} onchange="tog(${s.id})"></td><td><b>${esc(s.ref)}</b><div class="xs mute">${esc(s.supplier)}</div></td><td class="id">${esc(ident(s))}<div class="xs mute">${esc(route(s))}</div></td><td>${esc(tp(s).name)}</td><td>${badge(s.status)}</td><td class="sm mute">${s.status==='delivered'?'Done':ago(nextCheck(s))}</td><td onclick="event.stopPropagation()"><button class="icon-btn" aria-label="Actions for ${esc(s.ref)}" onclick="menu(${s.id})">${icon('more')}</button></td></tr>`).join('');
  const cards=list.map(s=>`<div class="swipe" data-id="${s.id}"><div class="bgl">Check in now</div><div class="bgr">Archive</div><div class="scard ${V.open===s.id?'act':''}" data-id="${s.id}"><div class="top"><div style="min-width:0;display:flex;gap:10px">${V.selMode?`<input type="checkbox" aria-label="Select ${esc(s.ref)}" style="margin-top:3px" ${V.sel.has(s.id)?'checked':''} onchange="tog(${s.id})">`:''}<div class="mtile">${icon(s.mode==='local'?'truck':'ship')}</div><div style="min-width:0"><div style="font-weight:650">${esc(s.ref)}</div><div class="sm mute">${esc(s.supplier)}</div></div></div><div style="display:flex;gap:6px;align-items:center">${badge(s.status)}<button class="icon-btn" style="width:34px;height:34px;border:0;box-shadow:none" aria-label="Actions for ${esc(s.ref)}" data-menu="${s.id}">${icon('more')}</button></div></div>${prog(s)}<div class="sm mute tnum" style="margin-top:10px;display:flex;justify-content:space-between;gap:10px"><span style="overflow:hidden;text-overflow:ellipsis">${esc(ident(s))}</span><span>${s.status==='delivered'?'Delivered':'Next: '+ago(nextCheck(s))}</span></div></div></div>`).join('');
- const empty=`<div class="empty"><b>${V.q||fcount()?'Nothing matches that':'No shipments here yet'}</b>${V.q||fcount()?'Try different words, or change your filters.':"Let's add your first one! You can type it in, or paste a shipping email and we'll fill it in."}</div>`;
+ const empty=`<div class="empty"><b>${V.q||fcount()?'Nothing matches that':'No shipments here yet'}</b>${V.q||fcount()?'Try different words, or change your filters.':"Add your first shipment manually, or paste a shipping email and Manifest will extract the details."}</div>`;
  const body=!list.length?`<div class="card">${empty}</div>`:board?kanban(list):`<div class="card" style="padding:0;overflow:hidden"><div class="tblwrap"><table class="tbl">${th}<tbody>${rows}</tbody></table></div><div class="cards" style="padding:10px">${cards}</div></div>`;
  return`<div class="topbar"><h1>Shipments</h1><button class="btn pri plusbtn" aria-label="Add a shipment" onclick="addMenu()">${icon('plus')}</button></div>
  <div class="split"><div>
@@ -1083,7 +1132,7 @@ function docsExtra(s,can){const x=(S.vault||[]).filter(d=>d.sid===s.id);
 function openAddDoc(sid){if(blocked())return;V.nd={file:null};
  const ships=active().slice().sort((a,b)=>(b.created||0)-(a.created||0)),today=new Date().toISOString().slice(0,10);
  openModal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>Add a document</h2><button class="icon-btn" aria-label="Close" onclick="closeModal()">${icon('x')}</button></div>
- <div class="field"><label>File</label><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">Choose file<input type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,.doc,.docx,.xls,.xlsx" onchange="ndPick(this.files[0]);this.value=''"></label><label class="btn" style="cursor:pointer">Take photo<input type="file" hidden accept="image/*" capture="environment" onchange="ndPick(this.files[0]);this.value=''"></label></div><div id="nd-fn" class="xs mute" style="margin-top:6px">No file chosen. PDF, photo, Word or Excel, up to 15 MB.</div><button class="btn" type="button" id="nd-ai" hidden style="margin-top:10px" onclick="ndAI()">Fill in with AI</button><div id="nd-aim" class="xs mute" style="margin-top:6px" role="status"></div></div>
+ <div class="field"><label>File</label><div style="display:flex;gap:8px;flex-wrap:wrap"><label class="btn" style="cursor:pointer">Choose file<input type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,.doc,.docx,.xls,.xlsx" onchange="ndPick(this.files[0]);this.value=''"></label><label class="btn" style="cursor:pointer">Take photo<input type="file" hidden accept="image/*" capture="environment" onchange="ndPick(this.files[0]);this.value=''"></label></div><div id="nd-fn" class="xs mute" style="margin-top:6px">No file chosen. PDF, photo, Word or Excel, up to 15 MB.</div><button class="btn" type="button" id="nd-ai" hidden style="margin-top:10px" onclick="ndAI()">Extract with AI</button><div id="nd-aim" class="xs mute" style="margin-top:6px" role="status"></div></div>
  <div class="field"><label for="nd-s">Shipment number</label><select id="nd-s"><option value="">Not linked to a shipment</option>${ships.map(s=>`<option value="${s.id}" ${s.id===sid?'selected':''}>${esc(s.ref)}${ident(s)?' · '+esc(ident(s)):''}</option>`).join('')}</select></div>
  <div class="field"><label for="nd-t">Document type</label><select id="nd-t">${DTYPES.map(t=>`<option>${t}</option>`).join('')}</select></div>
  <div class="row2"><div class="field"><label for="nd-n">Document number</label><input id="nd-n" type="text" maxlength="60" placeholder="Like BL or invoice number" autocomplete="off"></div><div class="field"><label for="nd-d">Document date</label><input id="nd-d" type="date" value="${today}"></div></div>
@@ -1093,7 +1142,7 @@ function ndPick(f){if(!f)return;const er=$('#nd-err');
  if(!(/\.(pdf|png|jpe?g|webp|heic|docx?|xlsx?)$/i.test(f.name)||/^image\//.test(f.type))){er.textContent='Please choose a PDF, photo, Word or Excel file.';return}
  if(f.size>15*1024*1024){er.textContent='That file is over 15 MB. Please choose a smaller one.';return}
  er.textContent='';V.nd.file=f;$('#nd-fn').textContent=f.name+' · '+fmtB(f.size);
- const can=!!ndMime(f)&&f.size<=6*1024*1024;$('#nd-ai').hidden=!can;$('#nd-ai').textContent='Fill in with AI';$('#nd-ai').disabled=false;$('#nd-aim').textContent=can?'AI reads the file and fills in the type, number and date. It uses 1 of your AI reads.':f.size>6*1024*1024?'This file is too big for AI reading (6 MB limit). Please type the details.':'AI can read PDFs and photos. For this file, please type the details.'}
+ const can=!!ndMime(f)&&f.size<=6*1024*1024;$('#nd-ai').hidden=!can;$('#nd-ai').textContent='Extract with AI';$('#nd-ai').disabled=false;$('#nd-aim').textContent=can?'AI extracts the type, number and date from the file. Uses 1 AI read.':f.size>6*1024*1024?'This file is too big for AI reading (6 MB limit). Please type the details.':'AI can read PDFs and photos. For this file, please type the details.'}
 const ndMime=f=>{const n=(f.name||'').toLowerCase(),t=(f.type||'').toLowerCase();if(/pdf/.test(t)||/\.pdf$/.test(n))return'application/pdf';if(/^image\/(png|jpeg|webp|heic|heif)$/.test(t))return t;if(/\.png$/.test(n))return'image/png';if(/\.jpe?g$/.test(n))return'image/jpeg';if(/\.webp$/.test(n))return'image/webp';if(/\.heic$/.test(n))return'image/heic';return''};
 const b64of=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=()=>no(new Error('Could not read that file.'));r.readAsDataURL(f)});
 async function ndAI(){const f=V.nd&&V.nd.file,b=$('#nd-ai'),m=$('#nd-aim');if(!f||blocked())return;
@@ -1110,7 +1159,7 @@ async function ndAI(){const f=V.nd&&V.nd.file,b=$('#nd-ai'),m=$('#nd-aim');if(!f
   const got=[j.type,j.number,j.date].filter(Boolean).length;
   m.textContent=got?'Filled in by AI. Please check it before you save.':'The AI could not find clear details in this file. Please type them.';
   b.textContent='Fill in again'
- }catch(e){m.textContent=e.message||'The AI could not read that file. Please type the details.';b.textContent='Fill in with AI'}
+ }catch(e){m.textContent=e.message||'The AI could not read that file. Please type the details.';b.textContent='Extract with AI'}
  b.disabled=false}
 
 async function saveNewDoc(){const er=$('#nd-err'),b=$('#nd-b'),f=V.nd&&V.nd.file;
@@ -1121,7 +1170,7 @@ async function saveNewDoc(){const er=$('#nd-err'),b=$('#nd-b'),f=V.nd&&V.nd.file
  b.disabled=true;b.textContent='Saving…';
  try{await sbUpload(path,f)}catch(e){er.textContent=e.message;b.disabled=false;b.textContent='Save document';return}
  const d={id,sid:sh?sh.id:null,type:$('#nd-t').value,number:$('#nd-n').value.trim(),date:$('#nd-d').value,notes:$('#nd-o').value.trim(),name:f.name,bytes:f.size,mime:f.type||'',path,ts:Date.now()};
- (S.vault=S.vault||[]).unshift(d);if(sh)sh.tl.unshift({by:S.user.email,ts:Date.now(),type:'rep',text:d.type+(d.number?' '+d.number:'')+' added by '+S.user.name});
+ (S.vault=S.vault||[]).unshift(d);if(sh&&d.number&&/lading/i.test(d.type)&&!sh.bol)sh.bol=d.number;if(sh)sh.tl.unshift({by:S.user.email,ts:Date.now(),type:'rep',text:d.type+(d.number?' '+d.number:'')+' added by '+S.user.name});
  save();closeModal();toast('Document saved');render()}
 async function vUrl(id,dl){const d=(S.vault||[]).find(x=>x.id===id);if(!d)return null;try{const u=await sbSign(d.path);return dl?u+'&download='+encodeURIComponent(d.name):u}catch(e){toast(e.message);return null}}
 async function dlV(id){const u=await vUrl(id,true);if(u)window.open(u,'_blank')}
@@ -1180,13 +1229,13 @@ function drawer(s){
  const info=(L?[['Truck number',s.vehicle],['Driver',s.driver],['Delivering to',s.zone],['Supplier',s.supplier]]:[['Container number',s.containerId],['Shipping document',s.bol],['Shipped from',s.origin],['Arriving at',s.dest]]);
  const ini=(t.name||'?').split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
  const link='https://manifestlogistics.app/track/?t='+(s.token||'');
- const dt=V.dtab||'overview',OV=` ${stepper(s)}
+ const dt=V.dtab||'overview',OV=` ${flagBanner(s)}${stepper(s)}
  <div class="info">${info.map(([k,v])=>`<div><div class="xs mute">${k}</div><div class="v tnum">${esc(v||'Not added')}</div></div>`).join('')}</div>
  <div class="tprow"><div class="mtile">${esc(ini)}</div><div style="min-width:0"><div style="font-weight:600">${esc(t.name)}</div><div class="xs mute" style="word-break:break-all">${esc(t.email)}</div></div></div>
  <div class="sm mute">We ask ${FREQ[s.freq].toLowerCase()}. ${s.asked?'Last asked '+ago(s.last)+(s.status==='delivered'?'.':', next '+ago(nextCheck(s))+'.'):'The first request goes out within about 15 minutes.'} ${tzb()}</div>
- ${can?`<div class="acts"><button class="btn pri wide" onclick="ping(${s.id})">Ping transporter now</button><button class="btn" onclick="resolveShip(${s.id})">Mark resolved</button><button class="btn" onclick="exportAudit(${s.id})">Export audit log</button><button class="btn" onclick="editShip(${s.id})">Edit</button><button class="btn" onclick="menu(${s.id})">More</button></div>
+ ${can?`<div class="acts"><button class="btn pri wide" onclick="ping(${s.id})">Request update now</button><button class="btn" onclick="resolveShip(${s.id})">Mark resolved</button><button class="btn" onclick="exportAudit(${s.id})">Export audit log</button><button class="btn" onclick="editShip(${s.id})">Edit</button><button class="btn" onclick="menu(${s.id})">More</button></div>
  <details class="more"><summary>Change the status yourself</summary><div style="display:flex;gap:8px;margin-top:4px"><select id="ovr" aria-label="Status">${Object.entries(ST).map(([k,[l]])=>`<option value="${k}" ${s.status===k?'selected':''}>${l}</option>`).join('')}</select><button class="btn" onclick="override(${s.id})">Save</button></div><p class="xs mute" style="margin:8px 0 6px">Use this if Manifest misunderstood a reply.</p></details>`:`<div class="acts"><button class="btn wide" onclick="exportAudit(${s.id})">Export audit log</button></div><p class="xs mute" style="margin-top:10px">You can look at this shipment but not change it.</p>`}
- <div class="sharebar"><div><b>Customer tracking page</b><div class="xs mute" style="white-space:normal;margin-top:2px">Anyone with the link can see where this shipment is.</div></div><button class="btn sm" onclick="copy('${link}')">Copy link</button></div>`;
+ ${custCard(s,can)}<div class="sharebar"><div><b>Customer tracking page</b><div class="xs mute" style="white-space:normal;margin-top:2px">Anyone with the link can see where this shipment is.</div></div><button class="btn sm" onclick="copy('${link}')">Copy link</button></div>`;
  return`<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div style="min-width:0"><h2 style="font-size:18px">${esc(s.ref)}</h2><div class="sm mute">${esc(s.supplier)}</div></div><div style="display:flex;gap:8px;align-items:center">${badge(s.status)}<button class="icon-btn closeX" style="width:34px;height:34px" aria-label="Close" onclick="closeShip()">${icon('x')}</button></div></div>
  <div class="dtabs" role="tablist">${[['overview','Overview'],['messages','Messages'],['documents','Documents ('+docCount(s)+'/'+docNames(s).length+')'],['audit','Audit Trail']].map(([k,l])=>`<button role="tab" aria-selected="${dt===k}" class="${dt===k?'on':''}" onclick="setDtab('${k}')">${l}</button>`).join('')}</div>
  ${dt==='messages'?`<div class="ins-h"><h3>Messages with ${esc(t.name)}</h3>${tzb()}</div>${threadHtml(s)}`:dt==='documents'?docsTab(s):dt==='audit'?`<div class="ins-h"><h3>Audit trail</h3>${tzb()}</div>${auditHtml(s)}`:OV}</div>`;
@@ -1230,7 +1279,7 @@ async function saveFile(name,data,fallback){try{const d=window.claude&&await win
 function exportCsv(ids){const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';const rows=[['Order','Supplier','Status','Container or truck','Transporter','Last asked']].concat(ids.map(i=>{const s=byId(i);return[s.ref,s.supplier,ST[s.status][0],ident(s),tp(s).name,new Date(s.last).toISOString()]}));
  const csv=rows.map(r=>r.map(q).join(',')).join('\n');
  saveFile('shipments.csv',csv,()=>openModal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h2>Export ${ids.length} shipment${ids.length===1?'':'s'}</h2><button class="icon-btn" aria-label="Close" onclick="closeModal()">${icon('x')}</button></div><div class="pre" id="csvtxt">${esc(csv)}</div><button class="btn pri" style="width:100%;margin-top:12px" onclick="copy($('#csvtxt').textContent)">Copy</button><p class="xs mute" style="margin-top:8px">Copy this and paste it into any spreadsheet.</p>`))}
-function bulk(a){const ids=[...V.sel];if(!ids.length)return;if(a==='export'){exportCsv(ids);return}if(a==='archive')archive(ids);if(a==='delete')del(ids);if(a==='checkin'){ids.forEach(i=>{const s=byId(i);if(!tp(s).email)return;s.nextNow=true;s.next=Date.now();s.tl.unshift({by:S.user.email,ts:Date.now(),type:'rep',text:'Update request queued by '+S.user.name})});V.sel=new Set();V.selMode=false;save();toast('Okay! We will ask for updates on '+ids.length+' shipments within about 15 minutes');render()}}
+function bulk(a){const ids=[...V.sel];if(!ids.length)return;if(a==='export'){exportCsv(ids);return}if(a==='archive')archive(ids);if(a==='delete')del(ids);if(a==='checkin'){ids.forEach(i=>{const s=byId(i);if(!tp(s).email)return;s.nextNow=true;s.next=Date.now();s.tl.unshift({by:S.user.email,ts:Date.now(),type:'rep',text:'Check-in queued by '+S.user.name})});V.sel=new Set();V.selMode=false;save();toast('Check-ins queued for '+ids.length+' shipments within about 15 minutes');render()}}
 function override(id){if(blocked())return;const s=byId(id),v=$('#ovr').value;if(v===s.status)return;s.status=v;if(v==='delayed'||v==='customs_hold')s.hadDelay=true;s.tl.unshift({by:S.user.email,ts:Date.now(),type:v==='delayed'||v==='customs_hold'?'warn':'rep',text:'Status changed to '+ST[v][0]+' by '+S.user.name});save();toast('Status changed');render()}
 
 /* modal */
@@ -1306,7 +1355,7 @@ function parseMail(){
 /* ============ history ============ */
 function histItems(){
  const q=V.hq.trim().toLowerCase();
- const m=s=>!q||[s.ref,s.supplier,ident(s),s.bol,tp(s).name].join(' ').toLowerCase().includes(q);
+ const m=s=>!q||[s.ref,s.supplier,ident(s),s.bol,s.containerId,docNums(s).join(' '),tp(s).name].join(' ').toLowerCase().includes(q);
  if(V.hist==='trash')return S.shipments.filter(s=>s.deletedAt).filter(m);
  return S.shipments.filter(s=>!s.deletedAt&&(s.archived||s.status==='cancelled')).filter(m)}
 function vHist(){
@@ -1592,6 +1641,8 @@ function sOrg(){const s=S.settings,ty=s.shipTypes||s.mode||'import',tz=s.tzId||t
  <div class="field"><label>Primary shipment type</label><div class="seg" id="b-type">${tys.map(([k,l])=>`<button type="button" data-k="${k}" class="${ty===k?'on':''}" onclick="pickMode(this)">${l}</button>`).join('')}</div></div>
  <div class="field"><label for="b-alert">Operations alert email</label><input id="b-alert" type="text" autocomplete="off" value="${esc((s.alertEmails||[]).join(', '))}" placeholder="ops@company.com"><span class="xs mute">Gets instant alerts when a container is held at customs or a driver reports a problem. Use commas for more than one.</span></div>
  <div class="field"><label for="b-wa">Operations alert WhatsApp number</label><input id="b-wa" type="tel" value="${esc(s.wa||'')}" placeholder="+92 300 1234567"></div>
+ <div class="row2"><div class="field"><label for="b-fu">Send one polite follow-up after</label><select id="b-fu">${[6,12,18,24,48].map(h=>`<option value="${h}" ${(+(s.followH||12))===h?'selected':''}>${h} hours</option>`).join('')}</select>><span class="xs mute">If a transporter has not replied to a check-in.</span></div>
+ <div class="field"><label for="b-ur">Flag as unresponsive carrier after</label><select id="b-ur">${[24,36,48,72,96].map(h=>`<option value="${h}" ${(+(s.unrespH||36))===h?'selected':''}>${h} hours</option>`).join('')}</select>><span class="xs mute">Shown at the top of your dashboard and we alert you.</span></div></div>
  <div class="field"><label for="b-tax">Tax number (optional)</label><input id="b-tax" type="text" value="${esc(s.taxId||'')}"></div>
  <div id="b-err" class="sm" style="color:var(--red-tx);min-height:18px" role="alert"></div><button class="btn pri">Save changes</button></form>
  <div class="card" style="margin-top:14px"><h2 style="margin-bottom:12px">Appearance</h2><div class="seg">${['light','dark','system'].map(t=>`<button class="${s.theme===t?'on':''}" onclick="setv('theme','${t}');render()">${t[0].toUpperCase()+t.slice(1)}</button>`).join('')}</div></div>
@@ -1602,7 +1653,7 @@ function saveBiz(e){e.preventDefault();const er=$('#b-err');er.textContent='';
  const r=[fieldErr('b-biz',biz?'':'Please add your business name.'),fieldErr('b-ctry',iso?'':'Please choose your country.'),fieldErr('b-alert',al.length&&al.every(x=>!vEmail(x))?'':'Please add a valid alert email.'),fieldErr('b-wa',wa?vPhone(wa):'Please add a WhatsApp number for alerts.')];
  if(r.includes(false)){er.textContent='Please fix the highlighted fields.';return false}
  let t=TZS.find(x=>x[1]===tz);if(!t){const c=CTRY.find(x=>x[3]===tz)||TZX.find(x=>x[0]===tz);t=[(c&&(c[4]||c[1]))||tz,tz,(c&&(c[4]||c[1]))||tz];TZS.push(t)}
- Object.assign(S.settings,{biz,country:iso,tz:t[0],tzId:tz,shipTypes:ty,mode:ty==='local'?'local':'import',alertEmails:al,wa,taxId:$('#b-tax').value.trim()});
+ Object.assign(S.settings,{biz,country:iso,tz:t[0],tzId:tz,shipTypes:ty,mode:ty==='local'?'local':'import',followH:+$('#b-fu').value||12,unrespH:Math.max(+$('#b-ur').value||36,(+$('#b-fu').value||12)+1),alertEmails:al,wa,taxId:$('#b-tax').value.trim()});
  save();toast('Business details saved');render();return false}
 function setLogo(inp){const f=inp.files[0];if(!f)return;if(!/^image\//.test(f.type)){toast('Please choose a picture');return}
  const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const k=Math.min(1,320/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);S.settings.logo=c.toDataURL('image/png');save();toast('Logo updated');render()};im.onerror=()=>toast('We could not read that picture');im.src=r.result};r.readAsDataURL(f)}
@@ -1876,7 +1927,7 @@ async function changePw(){const a=$('#pw0').value,b=$('#pw1').value,c=$('#pw2').
 /* ---- asking transporters (the sending happens on our server) ---- */
 function checkIn(id){if(blocked())return;const s=byId(id);if(!s)return;const d=tp(s);
  if(!d.email){toast('Please add an email for '+d.name+' first');return}
- s.nextNow=true;s.next=Date.now();s.tl.unshift({by:S.user.email,ts:Date.now(),type:'rep',text:'Update request queued by '+S.user.name});save();toast('Okay! We will ask '+d.name+' within about 15 minutes');render()}
+ s.nextNow=true;s.next=Date.now();s.tl.unshift({by:S.user.email,ts:Date.now(),type:'rep',text:'Check-in queued by '+S.user.name});save();toast('Check-in queued for '+d.name+'. It goes out within about 15 minutes.');render()}
 function simReply(){}
 function ticket(subject,cat,pri,msg){S.tickets.unshift({id:Date.now(),subject,cat,pri,msg,files:[],ts:Date.now()});save();api('tickets',{method:'POST',body:{subject,category:cat,urgency:pri,body:msg},prefer:'return=minimal'}).catch(()=>{})}
 function planInterest(k){closeModal();ticket('Plan interest: '+PLANS[k].name,'Billing','Low','Wants to know when '+PLANS[k].name+' opens');toast('Thanks! We will email you when '+PLANS[k].name+' opens.')}

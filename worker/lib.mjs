@@ -129,3 +129,13 @@ export const effPlan = (b, now = Date.now()) => {
   if (b.paid || !b.trial_ends) return b.plan;
   return Date.parse(b.trial_ends) > now ? b.plan : 'starter';
 };
+
+/** True when a reply is too vague to act on, so a person should look at it instead of the system guessing. */
+export function needsReview(said, ai, aiRan) {
+  const t = String(said || '').toLowerCase().trim();
+  if (aiRan && ai && ai.status !== 'unclear' && ai.confidence >= 0.6) return false; // the AI is sure
+  if (!t) return true;
+  if (/\b(maybe|might|perhaps|probably|not sure|unsure|i think|i guess|not certain|no idea|will see|we'll see|let you know)\b|\?/.test(t)) return true;
+  if (classify(t) === 'in_transit' && !/\b(left|leave|leaving|depart\w*|on (the |my )?(way|road)|road|cross\w*|pass\w*|reach\w*|loaded|loading|moving|vessel|ship(ped)?|sail\w*|en route|in transit|transit|arriv\w*|port|gate|border|sent|dispatch\w*|started|crossed|yard|terminal|train|flight|flying)\b/.test(t)) return true;
+  return false;
+}

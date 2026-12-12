@@ -102,18 +102,20 @@ function fakeDb(tables) {
   };
 }
 const NOW = Date.parse('2026-11-12T12:00:00Z'), ago = h => new Date(NOW - h * 3600e3).toISOString();
-function world() {
-  return {
+function world(followed = true) {
+  const w = {
     profiles: [{ id: 'u1', business_name: 'Rahim Imports', settings: { settings: { lang: 'English' } } }],
     transporters: [{ id: 't1', name: 'Ali Transport', email: 'ali@transport.com', language: 'Urdu' }, { id: 't2', name: 'No Email', email: '', language: 'English' }],
     shipments: [
-      { id: 's1', owner: 'u1', ref: 'PO-1', transporter_id: 't1', status: 'pending', freq_hours: 12, archived: false, reply_token: 'aaaaaaaaaaaa1111', last_checkin: ago(30), last_reply: null, next_checkin: ago(-12), data: { mode: 'import', containerId: 'C1' } },
+      { id: 's1', owner: 'u1', ref: 'PO-1', transporter_id: 't1', status: 'pending', freq_hours: 12, archived: false, reply_token: 'aaaaaaaaaaaa1111', last_checkin: ago(40), last_reply: null, next_checkin: ago(-12), data: { mode: 'import', containerId: 'C1' } },
       { id: 's2', owner: 'u1', ref: 'PO-2', transporter_id: 't1', status: 'in_transit', freq_hours: 24, archived: false, reply_token: 'bbbbbbbbbbbb2222', last_checkin: ago(5), last_reply: ago(4), next_checkin: ago(1), data: { mode: 'import', containerId: 'C2' } },
       { id: 's3', owner: 'u1', ref: 'PO-3', transporter_id: 't2', status: 'pending', freq_hours: 24, archived: false, reply_token: 'cccccccccccc3333', last_checkin: null, last_reply: null, next_checkin: ago(2), data: {} },
       { id: 's4', owner: 'u1', ref: 'PO-4', transporter_id: 't1', status: 'delivered', freq_hours: 24, archived: false, reply_token: 'dddddddddddd4444', last_checkin: ago(50), last_reply: ago(49), next_checkin: ago(10), data: {} },
     ],
     messages: [], alerts: [], tickets: [{ id: 'k1', owner: 'u1', subject: 'Help', category: 'Billing', urgency: 'Low', body: 'Hello', notified: false }],
   };
+  if (followed) w.shipments[0].data.followUp = w.shipments[0].last_checkin; // follow-up already sent, so older tests count only check-ins
+  return w;
 }
 test('a full run: replies, silence, due check-ins, support', async () => {
   const db = fakeDb(world()), mails = [], seen = [];
@@ -134,7 +136,7 @@ test('a full run: replies, silence, due check-ins, support', async () => {
   assert.ok(T.messages.some(m => m.shipment_id === 's2' && m.kind === 'warn' && /Delayed/.test(m.body)));
   assert.deepEqual(seen.sort(), [1, 2, 3]);
   // silence on s1 -> alert once
-  assert.ok(mails.some(m => m.to === 'owner@shop.com' && /no reply about PO-1/.test(m.subject)));
+  assert.ok(mails.some(m => m.to === 'owner@shop.com' && /not responding about PO-1/.test(m.subject)));
   assert.ok(mails.some(m => m.to === 'owner@shop.com' && /PO-2 is delayed/.test(m.subject)));
   // due check-ins: s2 (was due) goes out in Urdu to Ali; s3 has no transporter email and is only pushed back; s4 delivered is skipped
   const out = mails.filter(m => m.to === 'ali@transport.com');
@@ -189,6 +191,7 @@ function limitDb(used, packs) {
   const w = world(); w.shipments.find(s => s.id === 's1').next_checkin = ago(1);
   const db = fakeDb(w), st = { email: used, warned: {} }, pk = { email: packs }, log = [];
   db.rpc = async (n, a) => {
+    if (n === 'ship_flag') return null;
     log.push([n, a.k, a.cap]);
     if (n === 'unspend') { if (a.src === 'plan') st.email--; else pk.email++; return null; }
     let src, warn = null;
@@ -464,4 +467,42 @@ test('Meta client: sends the template with button payloads, reads errors, and pr
   assert.equal(Object.keys(WA_LANG).length, 22);
   for (const c of Object.keys(WA_LANG)) { const t = bodyFor(c); assert.ok(t.includes('{{1}}') && t.includes('{{2}}') && !/^\{\{|\}\}[\s.!?]*$/.test(t), c); }
   assert.equal(normPhone('+92 (300) 123-4567'), '923001234567'); assert.equal(normPhone('123'), ''); assert.equal(normPhone('0092300123456'), '92300123456');
+});
+
+test('needsReview: vague replies are flagged, clear ones are not', async () => {
+  const { needsReview } = await import('./lib.mjs');
+  assert.equal(needsReview('driver left late, maybe tomorrow morning', null, false), true);
+  assert.equal(needsReview('ok', null, false), true);
+  assert.equal(needsReview('', { status: 'unclear', confidence: 0.2 }, true), true);
+  assert.equal(needsReview('Truck broke down near Multan', null, false), false);
+  assert.equal(needsReview('Crossed Hyderabad, on the road', null, false), false);
+  assert.equal(needsReview('whatever', { status: 'delayed', confidence: 0.9 }, true), false);
+});
+
+test('a vague reply keeps the status, flags it for review and leaves a receipt for clear ones', async () => {
+  const mk = (uid, id, text) => ({ uid, messageId: id, seen: false, date: ago(1), from: 'ali@transport.com', to: ['gm+bbbbbbbbbbbb@gmail.com'], cc: [], subject: 'Re: PO-2 [MF-bbbbbbbbbbbb]', text, headers: {}, files: [] });
+  const env = { GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' };
+  const run = async m => { const db = fakeDb(world()); db.T.processed_mail = []; db.flags = []; db.rpc = async (n, a) => { if (n === 'ship_flag') db.flags.push(a); return {}; }; await main(env, { db, now: NOW, inbox: { unread: async () => [m], seen: async () => {} }, mailer: { send: async () => {} } }); return db; };
+  let db = await run(mk(1, '<a@x>', 'driver left late, maybe tomorrow morning'));
+  assert.ok(db.T.messages.some(m => m.kind === 'warn' && /Needs review/.test(m.body)));
+  assert.ok(db.flags.some(f => f.patch.review && f.patch.review.said.includes('maybe tomorrow')));
+  db = await run(mk(2, '<b@x>', 'Truck broke down near Multan, a day late.'));
+  assert.ok(db.T.messages.some(m => m.kind === 'warn' && /Status changed to Delayed, based on a reply from the transporter \(ali@transport.com\)/.test(m.body) || /Status changed to Delayed, based on a reply from .*ali@transport.com/.test(m.body)));
+  assert.ok(db.flags.some(f => f.patch.review === null));
+});
+
+test('silence: one polite follow-up, then the carrier is flagged unresponsive', async () => {
+  const w = world(false); w.shipments[0].last_checkin = ago(14); // 14h of silence: past the follow-up (12h), before unresponsive (36h)
+  const db = fakeDb(w), mails = [], flags = [];
+  db.rpc = async (n, a) => { if (n === 'ship_flag') flags.push(a); return {}; };
+  await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db, now: NOW, inbox: null, mailer: { send: async m => mails.push(m) }, log: () => {} });
+  assert.ok(mails.some(m => m.to === 'ali@transport.com' && /^Reminder:/.test(m.subject)));
+  assert.ok(flags.some(f => f.sid === 's1' && f.patch.followUp));
+  assert.ok(!flags.some(f => f.patch.unresponsive && f.patch.unresponsive.since));
+  assert.ok(!mails.some(m => m.to === 'owner@shop.com' && /not responding/.test(m.subject)));
+  const w2 = world(true), db2 = fakeDb(w2), mails2 = [], flags2 = [];
+  db2.rpc = async (n, a) => { if (n === 'ship_flag') flags2.push(a); return {}; };
+  await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db: db2, now: NOW, inbox: null, mailer: { send: async m => mails2.push(m) }, log: () => {} });
+  assert.ok(flags2.some(f => f.sid === 's1' && f.patch.unresponsive));
+  assert.ok(mails2.some(m => m.to === 'owner@shop.com' && /not responding about PO-1/.test(m.subject)));
 });
