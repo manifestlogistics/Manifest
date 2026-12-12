@@ -17,19 +17,21 @@ h1{font-size:24px;margin:0 0 2px;letter-spacing:-.01em}
 .g{background:#DCFCE7;color:#166534}.b{background:#DBEAFE;color:#1E40AF}.a{background:#FEF3C7;color:#92400E}.r{background:#FEE2E2;color:#991B1B}.n{background:#E2E8F0;color:#334155}
 dl{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0 0}dt{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}dd{margin:2px 0 0;font-weight:600}
 .note{margin:14px 0 0;padding:12px 14px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font-size:14px}
-.tl{list-style:none;margin:18px 0 0;padding:0}
-.tl li{position:relative;padding:0 0 18px 30px}
-.tl li:last-child{padding-bottom:0}
-.tl li:before{content:"";position:absolute;left:9px;top:20px;bottom:0;width:2px;background:var(--line)}
-.tl li:last-child:before{display:none}
-.tl .d{position:absolute;left:0;top:2px;width:20px;height:20px;border-radius:50%;border:2px solid var(--line);background:var(--card)}
-.tl .done .d{background:var(--accent);border-color:var(--accent)}
-.tl .done .d:after{content:"";position:absolute;left:5px;top:2px;width:4px;height:8px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
-.tl .cur .d{border-color:var(--accent);box-shadow:0 0 0 4px rgba(37,99,235,.18);background:var(--accent)}
-.tl .red .d{background:#DC2626;border-color:#DC2626;box-shadow:0 0 0 4px rgba(220,38,38,.18)}
-.tl li.done:before{background:var(--accent)}
-.tl b{display:block;font-size:15px}.tl span{font-size:13px;color:var(--mute)}
-.tl .todo b{color:var(--mute);font-weight:500}
+.bar{display:flex;margin:20px 0 4px;position:relative}
+.bar .st{flex:1;text-align:center;position:relative;padding-top:0}
+.bar .st:before{content:"";position:absolute;top:10px;left:-50%;width:100%;height:3px;background:var(--line);z-index:0}
+.bar .st:first-child:before{display:none}
+.bar .st.done:before,.bar .st.cur:before{background:var(--accent)}
+.bar .dot{position:relative;z-index:1;width:22px;height:22px;border-radius:50%;margin:0 auto;border:2px solid var(--line);background:var(--card)}
+.bar .done .dot{background:var(--accent);border-color:var(--accent)}
+.bar .done .dot:after{content:"";position:absolute;left:6px;top:2px;width:4px;height:9px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.bar .cur .dot{background:var(--accent);border-color:var(--accent);box-shadow:0 0 0 4px rgba(37,99,235,.18)}
+.bar .red .dot{background:#DC2626;border-color:#DC2626;box-shadow:0 0 0 4px rgba(220,38,38,.18)}
+.bar b{display:block;font-size:12px;margin-top:8px;line-height:1.25}
+.bar .todo b{color:var(--mute);font-weight:500}
+.bar span{display:block;font-size:11px;color:var(--mute);margin-top:2px;line-height:1.25}
+.sup{display:flex;justify-content:center;margin-top:18px}
+.sup a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 22px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--tx);font-weight:600;font-size:14px;text-decoration:none}
 </style></head><body><div class="box"><div class="top"><span class="brand" id="br"><svg viewBox="0 0 400 400" aria-hidden="true"><g stroke-width="9" stroke-linejoin="round" stroke="var(--card)"><polygon points="200,50 330,125 200,200 70,125" fill="#9CC2FF"/><polygon points="70,125 200,200 200,350 70,275" fill="#2F6BF0"/><polygon points="200,200 330,125 330,275 200,350" fill="#0F2A5E"/></g></svg>Manifest</span></div>
 <div class="card" id="c"><p class="mute">Loading…</p></div>
 <p class="mute" style="text-align:center;font-size:12px;margin-top:16px" id="ft">Status updates come from the transporter. Freight, accounted for.</p></div>
@@ -40,12 +42,16 @@ const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const c=document.getElementById('c'),t=new URLSearchParams(location.search).get('t')||'';
 const fd=v=>{try{return new Date(v).toLocaleString(undefined,{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}catch(e){return''}};
 const fday=v=>{try{return new Date(v.length<=10?v+'T12:00:00':v).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}catch(e){return v}};
+const fs=v=>{try{return new Date(v).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}catch(e){return''}};
+function supportBtn(j){const em=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(j.contact_email||'')?j.contact_email:'',wa=/^\d{8,15}$/.test(j.contact_wa||'')?j.contact_wa:'';
+ if(!em&&!wa)return'';const subj=encodeURIComponent('Question about shipment '+j.ref);
+ return'<div class="sup"><a href="'+(em?'mailto:'+esc(em)+'?subject='+subj:'https://wa.me/'+wa+'?text='+subj)+'" rel="noopener">Contact Support</a></div>'}
 function bad(m){c.innerHTML='<h1>We could not find this shipment</h1><p class="mute">'+esc(m||'The link may be incomplete or the shipment may have been removed. Please ask the sender for a new link.')+'</p>'}
 /* Booked > In transit > Customs clearance > Delivered. A stage counts as done when a later one was reached. */
 function steps(j){
  const log=Array.isArray(j.log)?j.log:[],first=k=>{const e=log.find(x=>x.s===k);return e&&e.t},st=j.status;
  const rank={pending:0,in_transit:1,delayed:1,customs_hold:2,delivered:3,cancelled:0}[st]||0;
- const defs=[['Booked',0,j.created||(log[0]&&log[0].t)],['In transit',1,first('in_transit')||first('delayed')],['Customs clearance',2,first('customs_hold')],['Delivered',3,first('delivered')]];
+ const defs=[['Booked',0,j.created||(log[0]&&log[0].t)],['In Transit',1,first('in_transit')||first('delayed')],['Customs',2,first('customs_hold')],['Delivered',3,first('delivered')]];
  return defs.map(([n,r,ts])=>{const done=r<rank||(st==='delivered'&&r===3),cur=r===rank&&!done&&st!=='cancelled';
   return{n,done,cur,ts:ts&&(done||cur)?ts:null,red:cur&&st==='delayed'}})}
 if(!/^[a-f0-9]{20,64}$/i.test(t))bad();else fetch(URL_+'/rest/v1/rpc/get_tracking',{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify({t})})
@@ -56,6 +62,7 @@ if(!/^[a-f0-9]{20,64}$/i.test(t))bad();else fetch(URL_+'/rest/v1/rpc/get_trackin
  c.innerHTML='<div class="mute" style="font-size:13px">'+esc(j.business||'Your supplier')+'</div><h1>'+esc(j.ref)+'</h1><span class="pill '+s[1]+'"><i></i>'+s[0]+'</span>'
  +(j.note?'<div class="note">'+esc(j.note)+'</div>':'')
  +'<dl><div><dt>From</dt><dd>'+esc(j.origin||'Not added')+'</dd></div><div><dt>To</dt><dd>'+esc(j.destination||'Not added')+'</dd></div><div><dt>Last update</dt><dd>'+esc(lu)+'</dd></div><div><dt>Estimated arrival</dt><dd>'+esc(eta?fday(eta):'To be confirmed')+'</dd></div></dl>'
- +'<ul class="tl" aria-label="Shipment progress">'+sp.map(x=>'<li class="'+(x.done?'done':x.cur?'cur'+(x.red?' red':''):'todo')+'"><i class="d"></i><b>'+esc(x.n)+'</b><span>'+(x.ts?esc(fd(x.ts)):x.cur?'In progress':'')+'</span></li>').join('')+'</ul>'})
+ +'<div class="bar" role="list" aria-label="Shipment progress">'+sp.map(x=>'<div role="listitem" class="st '+(x.done?'done':x.cur?'cur'+(x.red?' red':''):'todo')+'"><div class="dot"></div><b>'+esc(x.n)+'</b><span>'+(x.ts?esc(fs(x.ts)):x.cur?'In progress':'')+'</span></div>').join('')+'</div>'
+ +supportBtn(j)})
 .catch(()=>bad('We could not reach the server. Please check your internet and try again.'));
 </script></body></html>

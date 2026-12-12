@@ -42,6 +42,8 @@ language sql security definer set search_path = public as $$
     'eta', s.eta, 'status', s.status, 'last_reply', s.last_reply,
     'business', p.business_name,
     'logo', nullif(p.settings->'settings'->>'logo', ''),
+    'contact_email', nullif(p.settings->'settings'->'alertEmails'->>0, ''),
+    'contact_wa', nullif(regexp_replace(coalesce(p.settings->'settings'->>'wa', ''), '[^0-9]', '', 'g'), ''),
     'note', nullif(s.data->>'pubNote', ''),
     'pub_eta', nullif(s.data->>'pubEta', ''),
     'created', s.created_at,
