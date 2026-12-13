@@ -9,6 +9,9 @@ export const WA_SETS = {
   local: { template: 'manifest_checkin_local', buttons: [['moving', 'On the Way', 'in_transit'], ['delayed', 'Delayed', 'delayed'], ['delivered', 'Delivered', 'delivered']] },
 };
 export const BRIEF_TEMPLATE = 'manifest_briefing';
+export const ALERT_TEMPLATE = 'manifest_alert';
+export const CUST_TEMPLATE = 'manifest_customer_update';
+export const SITE = 'https://manifestlogistics.app';
 /** Manifest language code -> WhatsApp template language code. */
 export const WA_LANG = { en: 'en', ur: 'ur', ar: 'ar', hi: 'hi', bn: 'bn', zh: 'zh_CN', es: 'es', fr: 'fr', de: 'de', pt: 'pt_BR', it: 'it', tr: 'tr', ru: 'ru', ja: 'ja', ko: 'ko', id: 'id', vi: 'vi', th: 'th', fa: 'fa', pl: 'pl', nl: 'nl', sw: 'sw' };
 /** The four quick-reply buttons: the key travels back to us in the button payload. */
@@ -61,6 +64,21 @@ export function makeWA({ token, phoneId, wabaId, fetch: f = globalThis.fetch }) 
       const r = await call(`${phoneId}/messages`, { method: 'POST', body: { messaging_product: 'whatsapp', to, type: 'template', template: { name: BRIEF_TEMPLATE, language: { code: 'en' }, components: [{ type: 'body', parameters: p }] } } });
       return (r && r.messages && r.messages[0] && r.messages[0].id) || '';
     },
+    /** Alert to the owner (delay, silence, demurrage...): one short line, e.g. "PO-1042 is delayed". */
+    async sendAlert({ to, text }) {
+      const t = String(text || '-').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 120) || '-';
+      const r = await call(`${phoneId}/messages`, { method: 'POST', body: { messaging_product: 'whatsapp', to, type: 'template', template: { name: ALERT_TEMPLATE, language: { code: 'en' }, components: [{ type: 'body', parameters: [{ type: 'text', text: t }] }] } } });
+      return (r && r.messages && r.messages[0] && r.messages[0].id) || '';
+    },
+    /** Update to the owner's customer with a button that opens the tracking page. */
+    async sendCustomer({ to, ref, status, token }) {
+      const c = v => String(v || '-').replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 100) || '-';
+      const r = await call(`${phoneId}/messages`, { method: 'POST', body: { messaging_product: 'whatsapp', to, type: 'template', template: { name: CUST_TEMPLATE, language: { code: 'en' }, components: [
+        { type: 'body', parameters: [{ type: 'text', text: c(ref) }, { type: 'text', text: c(status) }] },
+        { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: String(token || '') }] },
+      ] } } });
+      return (r && r.messages && r.messages[0] && r.messages[0].id) || '';
+    },
     /** A voice note or photo a transporter sent: returns { mime, data(base64) } */
     async media(id) {
       const m = await call(id);
@@ -90,6 +108,17 @@ export function makeWA({ token, phoneId, wabaId, fetch: f = globalThis.fetch }) 
         await call(`${wabaId}/message_templates`, { method: 'POST', body: { name: BRIEF_TEMPLATE, category: 'UTILITY', language: 'en', components: [{ type: 'BODY', text: 'Manifest daily briefing: {{1}} active shipments, {{2}} need attention, {{3}} near demurrage, {{4}} delivered in the last 24 hours. Open Manifest for details.', example: { body_text: [['12', '2', '1', '3']] } }] } });
         out.push({ code: 'briefing', ok: true, msg: 'submitted' });
       } catch (e) { out.push({ code: 'briefing', ok: false, msg: e.message.replace(/^WhatsApp POST [^ ]+ failed /, '') }); }
+      try {
+        await call(`${wabaId}/message_templates`, { method: 'POST', body: { name: ALERT_TEMPLATE, category: 'UTILITY', language: 'en', components: [{ type: 'BODY', text: 'Manifest alert: {{1}}. Open Manifest to see the details and act.', example: { body_text: [['PO-1042 is delayed']] } }] } });
+        out.push({ code: 'alert', ok: true, msg: 'submitted' });
+      } catch (e) { out.push({ code: 'alert', ok: false, msg: e.message.replace(/^WhatsApp POST [^ ]+ failed /, '') }); }
+      try {
+        await call(`${wabaId}/message_templates`, { method: 'POST', body: { name: CUST_TEMPLATE, category: 'UTILITY', language: 'en', components: [
+          { type: 'BODY', text: 'Update on your shipment {{1}}: {{2}}. Tap the button to see where it is right now.', example: { body_text: [['PO-1042', 'In transit, ETA 15 Dec']] } },
+          { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Track shipment', url: SITE + '/track/?t={{1}}', example: [SITE + '/track/?t=a1b2c3d4'] }] },
+        ] } });
+        out.push({ code: 'customer', ok: true, msg: 'submitted' });
+      } catch (e) { out.push({ code: 'customer', ok: false, msg: e.message.replace(/^WhatsApp POST [^ ]+ failed /, '') }); }
       return out;
     },
     /** What Meta says about our templates right now. */

@@ -464,12 +464,22 @@ test('Meta client: sends the template with button payloads, reads errors, and pr
   assert.deepEqual(b.template.components[0].parameters.map(x => x.text), ['A B', 'PO', '-']);
   assert.equal(b.template.components[1].parameters[0].payload, 's:moving:abc123abc123'); assert.equal(b.template.components[2].parameters[0].payload, 's:port:abc123abc123');
   assert.equal(b.template.name, 'manifest_checkin_sea'); assert.equal(b.template.components.length, 4); // body + 3 buttons
-  const r = await wa.submitTemplates('en'); assert.equal(r.length, 3); assert.equal(r[0].ok, false); assert.match(r[0].msg, /bad/);
+  const r = await wa.submitTemplates('en'); assert.equal(r.length, 5); assert.equal(r[0].ok, false); assert.match(r[0].msg, /bad/);
   assert.equal(Object.keys(WA_LANG).length, 22);
   for (const c of Object.keys(WA_LANG)) { const t = bodyFor(c); assert.ok(t.includes('{{1}}') && t.includes('{{2}}') && !/^\{\{|\}\}[\s.!?]*$/.test(t), c); }
   assert.equal(normPhone('+92 (300) 123-4567'), '923001234567'); assert.equal(normPhone('123'), ''); assert.equal(normPhone('0092300123456'), '92300123456');
 });
 
+test('Meta client: owner alert and customer update templates', async () => {
+  const calls = [];
+  const wa = makeWA({ token: 't', phoneId: 'P', wabaId: 'W', fetch: async (u, o) => { calls.push({ u, b: JSON.parse(o.body) }); return { ok: true, text: async () => '{"messages":[{"id":"wamid.X"}]}' }; } });
+  await wa.sendAlert({ to: '971500', text: 'PO-1\nis delayed' });
+  assert.equal(calls[0].b.template.name, 'manifest_alert'); assert.equal(calls[0].b.template.components[0].parameters[0].text, 'PO-1 is delayed');
+  await wa.sendCustomer({ to: '971500', ref: 'PO-1', status: 'In transit, ETA 15 Dec', token: 'tok123' });
+  const c = calls[1].b.template; assert.equal(c.name, 'manifest_customer_update');
+  assert.deepEqual(c.components[0].parameters.map(x => x.text), ['PO-1', 'In transit, ETA 15 Dec']);
+  assert.equal(c.components[1].sub_type, 'url'); assert.equal(c.components[1].parameters[0].text, 'tok123');
+});
 test('needsReview: vague replies are flagged, clear ones are not', async () => {
   const { needsReview } = await import('./lib.mjs');
   assert.equal(needsReview('driver left late, maybe tomorrow morning', null, false), true);

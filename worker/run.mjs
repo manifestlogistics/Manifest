@@ -138,6 +138,16 @@ export async function main(env, deps) {
     if (!made || !made.length) return false;
     const to = (await alertTo(ship.owner)).join(', ');
     if (to) await sendMail({ from: { name: 'Manifest alerts', address: gmail }, to, subject, text: text + `\n\nOpen Manifest: ${site}/app/\n\nYou are getting this because you track shipments with Manifest.` });
+    try { // the same alert on the owner's WhatsApp (needs the number in Settings and a plan with WhatsApp)
+      if (deps.wa && !env.DRY_RUN) {
+        const pr = ((await db.get(`profiles?select=settings&id=eq.${ship.owner}`)) || [])[0], st = (pr && pr.settings && pr.settings.settings) || {}, ph = normPhone(st.wa);
+        const pl = await planOf(ship.owner);
+        if (ph && st.waAlerts !== false && !(pl && capOf(pl, 'wa', (deps && deps.limits) || LIMITS) <= 0)) {
+          const gate = await spend(ship.owner, 'wa');
+          if (gate.ok) { try { await deps.wa.sendAlert({ to: ph, text: String(subject).replace(/^Manifest:\s*/, '') }); } catch (e) { await unspend(ship.owner, 'wa', gate.src); log('alert WhatsApp failed:', e.message); } }
+        }
+      }
+    } catch (e) { log('alert WhatsApp skipped:', e.message); }
     return true;
   };
   const addMsg = (ship, kind, body, direction = 'out', channel = 'email') => db.post('messages', { owner: ship.owner, shipment_id: ship.id, direction, channel, kind, body });
@@ -489,6 +499,33 @@ export async function main(env, deps) {
       } catch (e) { stat.errors++; log('briefing error:', e.message); }
     }
   } catch (e) { stat.errors++; log('briefing step failed:', e.message); }
+
+  /* 3d. "Send update to customer on WhatsApp": the owner taps the button in the app, we send the template with the tracking link */
+  try {
+    if (deps.wa) {
+      const reqs = (await db.get('shipments?select=*&data->custWa=not.is.null&limit=200')) || [];
+      for (const s of reqs) {
+        try {
+          const rq = s.data && s.data.custWa; if (!rq || !rq.ts) continue;
+          const ph = normPhone(rq.phone); if (!ph) continue;
+          const made = await db.post('alerts?on_conflict=shipment_id,kind,text', { owner: s.owner, shipment_id: s.id, kind: 'custwa', text: String(rq.ts) }, 'resolution=ignore-duplicates,return=representation');
+          if (!made || !made.length) continue; // already handled
+          const pl = await planOf(s.owner);
+          if (pl && capOf(pl, 'wa', (deps && deps.limits) || LIMITS) <= 0) { await db.rpc('ship_flag', { sid: s.id, patch: { custWa: null, custWaErr: 'WhatsApp is not included in your plan' } }).catch(() => {}); continue; }
+          const gate = await spend(s.owner, 'wa');
+          if (!gate.ok) { await db.rpc('ship_flag', { sid: s.id, patch: { custWa: null, custWaErr: 'You have used all your WhatsApp messages this month' } }).catch(() => {}); continue; }
+          const d0 = s.data || {};
+          const stText = `${LABELS[s.status] || s.status}${d0.pubEta ? ', ETA ' + d0.pubEta : ''}`;
+          try {
+            await deps.wa.sendCustomer({ to: ph, ref: s.ref, status: stText, token: s.token });
+            await addMsg(s, 'sent', `Update sent to your customer on WhatsApp (+${ph}): ${stText}`, 'out', 'whatsapp');
+            await db.rpc('ship_flag', { sid: s.id, patch: { custWa: null, custWaErr: null, custWaSent: iso(now) } });
+            stat.wa++;
+          } catch (e) { await unspend(s.owner, 'wa', gate.src); log('customer WhatsApp failed:', e.message); await db.rpc('ship_flag', { sid: s.id, patch: { custWa: null, custWaErr: 'WhatsApp could not deliver this (check the number)' } }).catch(() => {}); }
+        } catch (e) { stat.errors++; log('customer update error:', e.message); }
+      }
+    }
+  } catch (e) { log('customer update step skipped:', e.message); }
 
   /* 4. support messages go to the founder */
   try {

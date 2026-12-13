@@ -1047,7 +1047,17 @@ function custCard(s,can){const link='https://manifestlogistics.app/track/?t='+(s
  return`<div class="card" style="margin-top:12px"><div class="ins-h"><h3>Customer view</h3><a class="xs" href="${link}" target="_blank" rel="noopener">Preview</a></div><p class="xs mute" style="margin:0 0 10px">Your customer sees the status, a timeline, the note and the ETA below. Internal messages, replies and audit entries are never shown.</p>
  <div class="field"><label for="cv-n">Note for your customer (optional)</label><input id="cv-n" type="text" maxlength="160" value="${esc(s.pubNote||'')}" placeholder="Like: In transit, updated ETA 15 Dec" ${can?'':'disabled'}></div>
  <div class="field"><label for="cv-e">ETA for your customer (optional)</label><input id="cv-e" type="date" value="${esc(s.pubEta||'')}" ${can?'':'disabled'}></div>
- ${can?`<button class="btn sm" onclick="saveCust(${s.id})">Save customer view</button>`:''}</div>`}
+ ${can?`<button class="btn sm" onclick="saveCust(${s.id})">Save customer view</button>`:''}
+ ${can?`<div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px"><div class="field"><label for="cv-p">Customer WhatsApp number</label><input id="cv-p" type="tel" inputmode="tel" autocomplete="off" value="${esc((s.custWa&&s.custWa.phone)||s.custPhone||'')}" placeholder="+971 50 123 4567"><span class="xs mute">Sends your customer the status and a Track shipment button. Counts as 1 WhatsApp message.</span></div>
+ <button class="btn sm" onclick="sendCust(${s.id})">Send update on WhatsApp</button>${s.custWa?'<div class="xs mute" style="margin-top:6px">Sending now. It goes out within about 5 minutes.</div>':s.custWaErr?'<div class="xs" style="margin-top:6px;color:var(--red)">'+esc(s.custWaErr)+'</div>':s.custWaSent?'<div class="xs mute" style="margin-top:6px">Last sent '+fts(Date.parse(s.custWaSent))+'.</div>':''}</div>`:''}</div>`}
+function sendCust(id){if(blocked())return;const s=byId(id);if(!s)return;
+ if(!plan().wa){toast('WhatsApp messages are part of the Growth plan and above.');return}
+ const raw=($('#cv-p').value||'').trim(),d=raw.replace(/[^\d]/g,'');
+ if(d.length<8||d.length>15){toast('Enter the number with the country code, like +971 50 123 4567.');return}
+ s.pubNote=($('#cv-n').value||'').trim().slice(0,160);s.pubEta=$('#cv-e').value||'';s.custPhone=raw;
+ delete s.custWaErr;s.custWa={phone:'+'+d,ts:Date.now()};
+ s.tl.unshift({by:S.user.email,ts:Date.now(),type:'rep',text:'Update to your customer queued on WhatsApp ('+raw+') by '+S.user.name});
+ save();toast('Queued. Your customer gets it within about 5 minutes.');render()}
 function saveCust(id){if(blocked())return;const s=byId(id);if(!s)return;s.pubNote=$('#cv-n').value.trim().slice(0,160);s.pubEta=$('#cv-e').value||'';save();toast('Customer view saved');render()}
 const docNums=s=>(S.vault||[]).filter(d=>d.sid===s.id).map(d=>d.number).filter(Boolean);
 
