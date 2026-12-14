@@ -57,4 +57,4 @@ export function makeHandler(env: Record<string, string>, fetchImpl: typeof fetch
 
 // @ts-ignore Deno exists when this runs on Supabase
 const D = (globalThis as any).Deno;
-if (D && D.serve) D.serve(makeHandler(D.env.toObject()));
+if (D && D.serve) D.serve(makeHandler({ ...D.env.toObject(), SB_SECRET_KEY: D.env.get('SB_SECRET_KEY') || D.env.get('SUPABASE_SERVICE_ROLE_KEY') || '' })); // falls back to Supabase's built-in key
