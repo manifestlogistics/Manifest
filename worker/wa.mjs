@@ -125,7 +125,7 @@ export function makeWA({ token, phoneId, wabaId, fetch: f = globalThis.fetch }) 
     async subscribe() {
       await call(`${wabaId}/subscribed_apps`, { method: 'POST', body: {} });
       const r = await call(`${wabaId}/subscribed_apps`);
-      return ((r && r.data) || []).map(x => (x.whatsapp_business_api_data && x.whatsapp_business_api_data.name) || x.name || 'app');
+      return ((r && r.data) || []).map(x => { const d = x.whatsapp_business_api_data || x; return (d.name || 'app') + ' (app id ' + (d.id || '?') + ')'; });
     },
     /** What Meta says about our templates right now. */
     async templateStatus() {
