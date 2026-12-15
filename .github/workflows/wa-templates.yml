@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: 'submit = send to Meta for approval, status = see where each one stands'
+        description: 'submit = send to Meta for approval, status = see where each one stands, subscribe = connect incoming messages'
         type: choice
-        options: [status, submit]
+        options: [status, submit, subscribe]
         default: status
 permissions:
   contents: read

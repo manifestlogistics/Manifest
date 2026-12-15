@@ -121,6 +121,12 @@ export function makeWA({ token, phoneId, wabaId, fetch: f = globalThis.fetch }) 
       } catch (e) { out.push({ code: 'customer', ok: false, msg: e.message.replace(/^WhatsApp POST [^ ]+ failed /, '') }); }
       return out;
     },
+    /** Connect this WhatsApp account to our app so Meta sends incoming messages to the webhook. Returns what Meta says. */
+    async subscribe() {
+      await call(`${wabaId}/subscribed_apps`, { method: 'POST', body: {} });
+      const r = await call(`${wabaId}/subscribed_apps`);
+      return ((r && r.data) || []).map(x => (x.whatsapp_business_api_data && x.whatsapp_business_api_data.name) || x.name || 'app');
+    },
     /** What Meta says about our templates right now. */
     async templateStatus() {
       const r = await call(`${wabaId}/message_templates?fields=name,language,status,rejected_reason&limit=200`);
