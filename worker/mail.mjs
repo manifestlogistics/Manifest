@@ -17,6 +17,15 @@ export async function makeMailer(user, pass) {
   return { send: m => t.sendMail(m), close: () => t.close() };
 }
 
+/** A customer's own mail server (their email, their login). Used for the check-ins they send "from their own address". */
+export const smtp = {
+  async make({ host, port, user, pass }) {
+    const nodemailer = (await import('nodemailer')).default;
+    const t = nodemailer.createTransport({ host, port: Number(port) || 465, secure: Number(port) === 465, requireTLS: Number(port) !== 465, auth: { user, pass }, connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 25000 });
+    return { send: m => t.sendMail(m), verify: () => t.verify(), close: () => t.close() };
+  },
+};
+
 export async function makeInbox(user, pass) {
   const { ImapFlow } = await import('imapflow');
   const { simpleParser } = await import('mailparser');

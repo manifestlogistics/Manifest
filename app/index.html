@@ -1496,11 +1496,40 @@ const STABS=[['profile','Profile'],['org','Business'],['channels','Messages'],['
 function setv(k,v){S.settings[k]=v;save();if(k==='theme')applyTheme();if(k==='mode'||k==='plan')render()}
 function sel(k,opts,cur){return`<select onchange="setv('${k}',this.value)" id="s-${k}">${opts.map(o=>`<option ${o===cur?'selected':''}>${o}</option>`).join('')}</select>`}
 function lockNote(p){return`<span class="lock">${p==='next'?'Needs a bigger plan':'Needs the '+p+' plan'}</span>`}
+var SMTP={st:null,loaded:false,loading:false,busy:false};
+async function smtpLoad(){SMTP.loading=true;try{const r=await fetch(SB_URL+'/rest/v1/rpc/smtp_status',{method:'POST',headers:await sbAuthH({'Content-Type':'application/json'}),body:'{}'});SMTP.st=r.ok?((await r.json())||null):null}catch(e){}SMTP.loading=false;SMTP.loaded=true;render()}
+function ownEmailOn(){if(!plan().domain){toast('Sending from your own email address is part of the Growth plan and above.');return}setv('sender','domain');render()}
+function ownEmailForm(){
+ if(!SMTP.loaded&&!SMTP.loading)setTimeout(smtpLoad,0);
+ const c=SMTP.st||{},on=!!SMTP.st,b=SMTP.busy;
+ const status=!on?'':c.pending?`<div class="sm" style="background:var(--amber-bg);color:var(--amber-tx);padding:10px 12px;border-radius:10px;margin:0 0 12px">Checking the connection. This can take up to 5 minutes. <a href="#" onclick="smtpLoad();return false">Check again</a></div>`
+  :c.verified?`<div class="sm" style="background:var(--green-bg);color:var(--green-tx);padding:10px 12px;border-radius:10px;margin:0 0 12px"><b>Connected.</b> Check-ins to your transporters now go out from ${esc(c.from_email)}.${c.msg?'<br>'+esc(c.msg):''}</div>`
+  :`<div class="sm" style="background:var(--red-bg);color:var(--red-tx);padding:10px 12px;border-radius:10px;margin:0 0 12px"><b>Not connected.</b> ${esc(c.msg||'Please check the details and save again.')}<br>Until it connects, Manifest's email is used, so nothing stops.</div>`;
+ return`${status}<div class="field"><label for="sm1">Email server</label><input id="sm1" type="text" value="${esc(c.host||'')}" placeholder="mail.yourcompany.com" autocomplete="off" autocapitalize="off"></div>
+ <div class="row2"><div class="field"><label for="sm5">Port</label><select id="sm5"><option value="465" ${c.port!==587?'selected':''}>465 (SSL)</option><option value="587" ${c.port===587?'selected':''}>587 (STARTTLS)</option></select></div><div class="field"><label for="sm2">Email login</label><input id="sm2" type="text" value="${esc(c.username||'')}" placeholder="orders@yourcompany.com" autocomplete="off" autocapitalize="off"></div></div>
+ <div class="field"><label for="sm4">Email password</label><input id="sm4" type="password" autocomplete="new-password" placeholder="${on?'Saved and encrypted. Leave blank to keep it.':'Your email password or app password'}"></div>
+ <div class="row2"><div class="field"><label for="sm3">Send from</label><input id="sm3" type="email" value="${esc(c.from_email||'')}" placeholder="updates@yourcompany.com" autocomplete="off"></div><div class="field"><label for="sm6">Name shown</label><input id="sm6" type="text" value="${esc(c.from_name||'')}" placeholder="${esc(S.settings.biz||'Your business')}" maxlength="70"></div></div>
+ <p class="xs mute" style="margin-bottom:12px">Your password is encrypted before it is saved and is never shown again. Gmail and Outlook need an <b>app password</b>. Replies still come to Manifest, so we can read them for you.</p>
+ <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" ${b?'disabled':''} onclick="smtpSave()">${b?'Saving…':on?'Save and check again':'Save and connect'}</button>${on?`<button class="btn" ${b?'disabled':''} onclick="smtpRemove()">Disconnect</button>`:''}</div>`}
+async function smtpCall(body){const r=await fetch(SB_URL+'/functions/v1/save-smtp',{method:'POST',headers:await sbAuthH({'Content-Type':'application/json'}),body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Could not save. Please try again.')}
+async function smtpSave(){
+ const g=i=>($('#'+i).value||'').trim();
+ const host=g('sm1'),username=g('sm2'),from_email=g('sm3'),from_name=g('sm6'),port=+$('#sm5').value,password=$('#sm4').value;
+ if(!host||!username||!from_email){toast('Please fill in the server, login and send-from address.');return}
+ SMTP.busy=true;render();
+ try{await smtpCall({action:'save',host,port,username,password,from_email,from_name});setv('sender','domain');toast('Saved. We are checking the connection. It can take up to 5 minutes.');await smtpLoad()}
+ catch(e){toast(e.message)}
+ SMTP.busy=false;render()}
+async function smtpRemove(){
+ if(!confirm('Disconnect your own email address? Check-ins will go out from Manifest\'s email again.'))return;
+ SMTP.busy=true;render();
+ try{await smtpCall({action:'remove'});SMTP.st=null;setv('sender','shared');toast('Disconnected. Manifest\'s email is used again.')}catch(e){toast(e.message)}
+ SMTP.busy=false;render()}
 function sChan(){const s=S.settings,P=plan();
  const pl=V.pl||'English';const prev=msgText(pl,null);const custom=(s.tpl||DEFTPL).trim()!==DEFTPL;
  return`<div class="card"><h2 style="margin-bottom:4px">Who your messages come from</h2><p class="sm mute" style="margin-bottom:12px">This is the email address your transporters will see.</p>
- <div class="seg" style="margin-bottom:14px"><button class="${s.sender==='shared'?'on':''}" onclick="setv('sender','shared');render()">Manifest's email</button><button class="${s.sender==='domain'?'on':''}" onclick="toast('Sending from your own email address arrives in February.')">My own email address <span class="badge" style="margin-left:6px">February</span></button></div>
- ${s.sender==='domain'&&P.domain?`<div class="field"><label for="sm1">Email server</label><input id="sm1" type="text" value="${esc(s.smtpHost)}" placeholder="mail.yourcompany.com" onchange="setv('smtpHost',this.value.trim())"></div><div class="row2"><div class="field"><label for="sm2">Email login</label><input id="sm2" type="text" value="${esc(s.smtpUser)}" onchange="setv('smtpUser',this.value.trim())"></div><div class="field"><label for="sm3">Send from</label><input id="sm3" type="email" value="${esc(s.smtpFrom)}" placeholder="updates@yourcompany.com" onchange="setv('smtpFrom',this.value.trim())"></div></div><p class="xs mute">We keep your email login safe.</p>`:`<p class="sm mute">Messages go out from Manifest's email, with your business name on them.${P.domain?'':' '+'<br>'+lockNote('Growth')+' to send from your own email address.'}</p>`}
+ <div class="seg" style="margin-bottom:14px"><button class="${s.sender==='shared'?'on':''}" onclick="setv('sender','shared');render()">Manifest's email</button><button class="${s.sender==='domain'?'on':''}" onclick="ownEmailOn()">My own email address</button></div>
+ ${s.sender==='domain'&&P.domain?ownEmailForm():`<p class="sm mute">Messages go out from Manifest's email, with your business name on them.${P.domain?'':' '+'<br>'+lockNote('Growth')+' to send from your own email address.'}</p>`}
  ${waBlock()}</div>
  <div class="card" style="margin-top:14px"><h2 style="margin-bottom:4px">How often we ask</h2><p class="sm mute" style="margin-bottom:12px">We'll use these for every new shipment. You can change them later.</p>
  <div class="row2"><div class="field"><label for="r1">Truck deliveries in your country</label><select id="r1" onchange="S.settings.rules.domestic=this.value;save()">${Object.entries(FREQ).map(([k,l])=>`<option value="${k}" ${s.rules.domestic===k?'selected':''}>${l}</option>`).join('')}</select></div><div class="field"><label for="r2">Shipments by sea</label><select id="r2" onchange="S.settings.rules.sea=this.value;save()">${Object.entries(FREQ).map(([k,l])=>`<option value="${k}" ${s.rules.sea===k?'selected':''}>${l}</option>`).join('')}</select></div></div></div>

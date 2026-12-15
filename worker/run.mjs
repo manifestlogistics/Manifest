@@ -4,6 +4,7 @@ import { makeAI, pickStatus } from './ai.mjs';
 import { WA_BUTTONS, normPhone } from './wa.mjs';
 import { demurrage, zonedStart, localParts, briefingText } from './ops.mjs';
 import { LCODE } from './i18n.mjs';
+import { decrypt } from './secret.mjs';
 import { LIMITS, capOf, identOf, replyTag, effPlan, HR, LABELS, buildCheckin, tagFrom, cleanReply, classify, isAuto, isBounce, isSilent, needsReview, nextCheckin, agoText, validEmail, clean } from './lib.mjs';
 
 export function makeDb(url, key, f = globalThis.fetch) {
@@ -112,6 +113,14 @@ export async function processLaunch({ db, sendMail, gmail, site, now, launchAt, 
 }
 const inList = ids => '(' + ids.join(',') + ')';
 
+function niceSmtpError(e) {
+  const m = String((e && e.message) || e || ''), c = (e && e.code) || '';
+  if (/EAUTH|535|534|Invalid login|Username and Password|authentication/i.test(m + c)) return 'The email server refused the login. Check the login and password. Gmail and Outlook need an app password, not your normal password.';
+  if (/ENOTFOUND|EAI_AGAIN/i.test(m + c)) return 'We could not find that email server. Check the spelling of the server name.';
+  if (/ETIMEDOUT|ECONNREFUSED|ESOCKET|timeout|ECONNRESET/i.test(m + c)) return 'We could not connect to that email server. Check the server name and the port (465 or 587).';
+  if (/sender|from|not owned|553|550/i.test(m)) return 'The email server did not allow sending from that address. Use an address that belongs to this login.';
+  return 'The connection failed: ' + m.slice(0, 120);
+}
 export async function main(env, deps) {
   const now = (deps && deps.now) || Date.now();
   const db = deps.db, mailer = deps.mailer;
@@ -132,6 +141,33 @@ export async function main(env, deps) {
     return [...new Set(list.map(x => String(x || '').trim()).filter(x => /^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(x)))].slice(0, 6);
   };
   const sendMail = async m => { if (env.DRY_RUN) { log('[dry run] would email', m.to, '|', m.subject); return; } await mailer.send(m); };
+  /* Customers on Growth and above can send their check-ins from their own email address. Anything that goes wrong falls back to Manifest's email, so a check-in is never lost. */
+  const own = {};
+  const ownMailer = async (owner, p) => {
+    if (owner in own) return own[owner];
+    own[owner] = null;
+    try {
+      const st = (p && p.settings && p.settings.settings) || {};
+      if (st.sender !== 'domain' || !deps.smtp || !env.SMTP_ENC_KEY) return null;
+      const pl = await planOf(owner); if (!pl || !['growth', 'pro', 'enterprise'].includes(pl)) return null;
+      const c = ((await db.get(`smtp_creds?select=*&owner=eq.${owner}`)) || [])[0];
+      if (!c || !c.verified) return null;
+      const t = await deps.smtp.make({ host: c.host, port: c.port, user: c.username, pass: decrypt(c.pass_enc, env.SMTP_ENC_KEY) });
+      own[owner] = { c, t };
+    } catch (e) { log('own email not used:', String(e.message).slice(0, 120)); }
+    return own[owner];
+  };
+  const sendFor = async (owner, p, m) => {
+    const o = env.DRY_RUN ? null : await ownMailer(owner, p);
+    if (!o) return sendMail(m);
+    try { await o.t.send({ ...m, from: { name: (o.c.from_name || (p && p.business_name) || 'Manifest').slice(0, 70), address: o.c.from_email } }); }
+    catch (e) {
+      log('own email failed, using Manifest email:', String(e.message).slice(0, 120));
+      try { await db.patch(`smtp_creds?owner=eq.${owner}`, { verify_msg: 'The last send from your own email failed, so Manifest\'s email was used. ' + String(e.message).slice(0, 120) }); } catch (e2) { /* ignore */ }
+      own[owner] = null;
+      await sendMail(m);
+    }
+  };
   const alertOwner = async (ship, kind, key, subject, text) => {
     // Each alert is only ever sent once, because the database refuses a duplicate.
     const made = await db.post('alerts?on_conflict=shipment_id,kind,text', { owner: ship.owner, shipment_id: ship.id, kind, text: key }, 'resolution=ignore-duplicates,return=representation');
@@ -263,6 +299,27 @@ export async function main(env, deps) {
   try { const t = await processInvites({ db, sendMail, gmail, site, log }); stat.errors += t.errors; } catch (e) { /* never block the rest */ }
   try { const l = await processLaunch({ db, sendMail, gmail, site, now, launchAt: Date.parse(env.LAUNCH_AT || '2026-12-31T19:00:00Z'), log }); stat.errors += l.errors; if (l.sent) log('launch emails sent:', l.sent); } catch (e) { /* never block the rest */ }
 
+  /* 0c. check the email connections customers just saved (Settings > Messaging > My own email address) */
+  try {
+    if (deps.smtp && env.SMTP_ENC_KEY) {
+      const rows = (await db.get('smtp_creds?select=*&verify_req=not.is.null&limit=10')) || [];
+      for (const c of rows) {
+        let ok = false, msg = '';
+        try {
+          const t = await deps.smtp.make({ host: c.host, port: c.port, user: c.username, pass: decrypt(c.pass_enc, env.SMTP_ENC_KEY) });
+          try {
+            await t.verify();
+            const to = await ownerEmail(c.owner);
+            if (to) await t.send({ from: { name: c.from_name || 'Manifest', address: c.from_email }, to, subject: 'Manifest: your own email address is connected', text: 'This is a test from Manifest. Check-ins to your transporters will now be sent from ' + c.from_email + '.\n\nIf you did not expect this, open Manifest > Settings > Messaging and choose Manifest\'s email.' });
+            ok = true;
+          } finally { try { t.close(); } catch (e) { /* ignore */ } }
+        } catch (e) { msg = niceSmtpError(e); }
+        await db.patch(`smtp_creds?owner=eq.${c.owner}`, { verified: ok, verify_msg: ok ? null : msg, verify_req: null });
+        log('own email check:', ok ? 'connected' : 'failed ' + msg);
+      }
+    }
+  } catch (e) { stat.errors++; log('own email check failed:', String(e.message).slice(0, 120)); }
+
   /* 1. replies */
   if (deps.inbox) {
     /* Which mails to read. Preferred: every mail from the last few days that we have not handled yet, tracked in the
@@ -381,7 +438,7 @@ export async function main(env, deps) {
             const gate = await spend(s.owner, 'email');
             if (gate.ok) {
               const mail = buildCheckin({ site, gmail, ship: s, transporter: t, profile: p });
-              try { await sendMail({ from: mail.from, to: mail.to, replyTo: mail.replyTo, subject: 'Reminder: ' + mail.subject, text: 'Just a polite reminder, we have not heard back yet.\n\n' + mail.text, html: mail.html }); sentFu = true; room--; }
+              try { await sendFor(s.owner, p, { from: mail.from, to: mail.to, replyTo: mail.replyTo, subject: 'Reminder: ' + mail.subject, text: 'Just a polite reminder, we have not heard back yet.\n\n' + mail.text, html: mail.html }); sentFu = true; room--; }
               catch (e) { await unspend(s.owner, 'email', gate.src); throw e; }
               await addMsg(s, 'sent', `Sent a polite follow-up to ${name}, no reply after ${agoText(el)}`);
             }
@@ -436,7 +493,7 @@ export async function main(env, deps) {
             const mail = buildCheckin({ site, gmail, ship: s, transporter: t, profile: p });
             const gate = await spend(s.owner, 'email');
             if (gate.ok) { // over the plan's monthly emails and no pack left means it waits
-              try { await sendMail({ from: mail.from, to: mail.to, replyTo: mail.replyTo, subject: mail.subject, text: mail.text, html: mail.html }); }
+              try { await sendFor(s.owner, p, { from: mail.from, to: mail.to, replyTo: mail.replyTo, subject: mail.subject, text: mail.text, html: mail.html }); }
               catch (e) { await unspend(s.owner, 'email', gate.src); throw e; }
               room--; did = true; mailLang = mail.lang;
               await addMsg(s, 'sent', `Asked for an update by email to ${t.name}${mail.lang !== 'English' ? ' in ' + mail.lang : ''}`);
@@ -542,6 +599,7 @@ export async function main(env, deps) {
   // heartbeat for the public status page: proves the worker is alive and when it last ran
   try { await db.post('system_status?on_conflict=key', { key: 'worker', ts: new Date(now).toISOString(), errors: stat.errors }, 'resolution=merge-duplicates,return=minimal'); } catch (e) { /* the status page just shows an older time */ }
   log('done', JSON.stringify(stat));
+  for (const k of Object.keys(own)) { try { own[k] && own[k].t.close(); } catch (e) { /* ignore */ } }
   return stat;
 }
 
@@ -550,13 +608,13 @@ if (process.argv[1] && process.argv[1].endsWith('run.mjs')) {
   const env = process.env;
   const need = ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'GMAIL_USER', 'GMAIL_APP_PASSWORD'].filter(k => !env[k]);
   if (need.length) { console.error('Missing settings: ' + need.join(', ') + '. Add them in GitHub: Settings, Secrets and variables, Actions.'); process.exit(1); }
-  const { makeMailer, makeInbox } = await import('./mail.mjs');
+  const { makeMailer, makeInbox, smtp } = await import('./mail.mjs');
   const db = makeDb(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY);
   let mailer = null, inbox = null;
   try { mailer = await makeMailer(env.GMAIL_USER, env.GMAIL_APP_PASSWORD); } catch (e) { console.error('Could not set up sending:', e.message); }
   try { inbox = await makeInbox(env.GMAIL_USER, env.GMAIL_APP_PASSWORD); } catch (e) { console.error('Could not open the inbox:', e.message); }
   let wa = null;
   if (env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID) { const { makeWA } = await import('./wa.mjs'); wa = makeWA({ token: env.WHATSAPP_TOKEN, phoneId: env.WHATSAPP_PHONE_ID, wabaId: env.WHATSAPP_WABA_ID }); }
-  try { const s = await main(env, { db, mailer, inbox, wa }); if (!inbox && !mailer) process.exitCode = 1; }
+  try { const s = await main(env, { db, mailer, inbox, wa, smtp }); if (!inbox && !mailer) process.exitCode = 1; }
   finally { try { inbox && await inbox.close(); } catch (e) {} try { mailer && mailer.close(); } catch (e) {} }
 }

@@ -599,3 +599,95 @@ test('the follow-up reminder is sent once, even when the flag cannot be saved', 
   for (let i = 0; i < 3; i++) await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'a@x.com' }, { db, now: NOW + i * 300e3, mailer: { send: async m => mails.push(m) }, log: () => {} });
   assert.equal(mails.filter(m => /^Reminder:/.test(m.subject) && m.to === 'ali@transport.com').length, 1);
 });
+
+/* ---- send from the customer's own email address ---- */
+import { encrypt as sEnc, decrypt as sDec } from './secret.mjs';
+import { encrypt as edgeEnc, makeHandler as saveSmtp, planNow as saveSmtpPlan } from '../supabase/functions/save-smtp/index.ts';
+const KEY = 'a-long-random-phrase-for-tests-1234';
+function ownWorld(creds = {}, sender = 'domain') {
+  const w = world(); w.profiles[0].settings.settings.sender = sender;
+  w.billing = [{ owner: 'u1', plan: 'growth', trial_ends: null, paid: true }];
+  w.smtp_creds = [{ owner: 'u1', host: 'mail.rahim.com', port: 465, username: 'orders@rahim.com', from_email: 'orders@rahim.com', from_name: 'Rahim Orders', pass_enc: sEnc('s3cret!', KEY), verified: true, verify_msg: null, verify_req: null, ...creds }];
+  return w;
+}
+const ENVO = { GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com', SMTP_ENC_KEY: KEY };
+const noInbox = { unread: async () => [], seen: async () => {} };
+
+test('email password encryption round-trips, is not plain text, rejects tampering, and the edge function writes the same format', async () => {
+  const b = sEnc('p@ss word', KEY);
+  assert.match(b, /^v1\./); assert.ok(!b.includes('p@ss')); assert.equal(sDec(b, KEY), 'p@ss word');
+  assert.notEqual(sEnc('x', KEY), sEnc('x', KEY)); // new random iv each time
+  assert.throws(() => sDec(b, KEY + 'x')); assert.throws(() => sDec(b.slice(0, -4) + 'AAAA', KEY));
+  assert.throws(() => sEnc('x', 'short'));
+  assert.equal(sDec(await edgeEnc('from the edge ✓', KEY), KEY), 'from the edge ✓');
+});
+
+test('a saved email connection is checked, a test mail is sent, and a bad login says why', async () => {
+  const sent = [];
+  const mk = (fail) => ({ make: async cfg => { assert.equal(cfg.pass, 's3cret!'); return { verify: async () => { if (fail) { const e = new Error('Invalid login: 535'); e.code = 'EAUTH'; throw e; } }, send: async m => sent.push(m), close() {} }; } });
+  let db = fakeDb(ownWorld({ verified: false, verify_req: ago(1) }));
+  await main(ENVO, { db, now: NOW, inbox: noInbox, mailer: { send: async () => {} }, aiRead: null, smtp: mk(false), log: () => {} });
+  let c = db.T.smtp_creds[0];
+  assert.deepEqual([c.verified, c.verify_req, c.verify_msg], [true, null, null]);
+  assert.ok(sent.some(m => m.to === 'owner@shop.com' && m.from.address === 'orders@rahim.com' && /connected/.test(m.subject)));
+  db = fakeDb(ownWorld({ verified: false, verify_req: ago(1) }));
+  await main(ENVO, { db, now: NOW, inbox: noInbox, mailer: { send: async () => {} }, aiRead: null, smtp: mk(true), log: () => {} });
+  c = db.T.smtp_creds[0];
+  assert.equal(c.verified, false); assert.equal(c.verify_req, null); assert.match(c.verify_msg, /refused the login/);
+});
+
+test('check-ins go from the customer\'s own address, replies still come to Manifest, and a failure falls back safely', async () => {
+  const own = [], main_ = [];
+  const smtp = { make: async () => ({ send: async m => own.push(m), close() {} }) };
+  let db = fakeDb(ownWorld());
+  await main(ENVO, { db, now: NOW, inbox: noInbox, mailer: { send: async m => main_.push(m) }, aiRead: null, smtp, log: () => {} });
+  const o = own.find(m => m.to === 'ali@transport.com');
+  assert.ok(o, 'sent through the own mail server'); assert.equal(o.from.address, 'orders@rahim.com'); assert.equal(o.from.name, 'Rahim Orders');
+  assert.match(o.replyTo, /^gm\+bbbbbbbbbbbb@gmail\.com$/); assert.match(o.subject, /\[MF-bbbbbbbbbbbb\]/);
+  assert.ok(!main_.some(m => m.to === 'ali@transport.com'), 'not also sent from Manifest');
+  assert.ok(main_.some(m => m.to === 'owner@shop.com'), 'alerts to the owner still come from Manifest');
+  // the own server breaks: Manifest's email carries it, and the owner is told
+  const own2 = [], main2 = [];
+  db = fakeDb(ownWorld());
+  await main(ENVO, { db, now: NOW, inbox: noInbox, mailer: { send: async m => main2.push(m) }, aiRead: null, smtp: { make: async () => ({ send: async () => { throw new Error('connect ETIMEDOUT'); }, close() {} }) }, log: () => {} });
+  assert.ok(main2.some(m => m.to === 'ali@transport.com'), 'fell back');
+  assert.match(db.T.smtp_creds[0].verify_msg, /Manifest's email was used/);
+  // not used when: setting is Manifest's email, not verified, or plan is Starter
+  for (const w of [ownWorld({}, 'shared'), ownWorld({ verified: false }), Object.assign(ownWorld(), { billing: [{ owner: 'u1', plan: 'starter', trial_ends: null, paid: true }] })]) {
+    const a = [], b = [];
+    await main(ENVO, { db: fakeDb(w), now: NOW, inbox: noInbox, mailer: { send: async m => b.push(m) }, aiRead: null, smtp: { make: async () => ({ send: async m => a.push(m), close() {} }) }, log: () => {} });
+    assert.equal(a.filter(m => m.to === 'ali@transport.com').length, 0); assert.ok(b.some(m => m.to === 'ali@transport.com'));
+  }
+});
+
+test('save-smtp: needs sign-in and a paid plan, validates, stores only the encrypted password, and can remove', async () => {
+  const store = {}; const calls = [];
+  const world2 = ({ uid = 'u1', plan = 'growth' } = {}) => async (url, o = {}) => {
+    url = String(url); calls.push([url, o]); const R = (b, s = 200) => new Response(JSON.stringify(b), { status: s });
+    if (url.includes('/auth/v1/user')) return uid ? R({ id: uid }) : R({}, 401);
+    if (url.includes('/rest/v1/billing')) return R([{ plan, paid: true, trial_ends: null }]);
+    if (url.includes('/rest/v1/smtp_creds')) {
+      if (o.method === 'POST') { Object.assign(store, JSON.parse(o.body)); return new Response('', { status: 201 }); }
+      if (o.method === 'DELETE') { for (const k of Object.keys(store)) delete store[k]; return new Response(null, { status: 204 }); }
+      return R(store.owner ? [store] : []);
+    }
+    return R({}, 404);
+  };
+  const env = { SUPABASE_URL: 'https://x.supabase.co', SB_SECRET_KEY: 'sb_secret_x', SMTP_ENC_KEY: KEY, SITE_URL: 'https://s.app' };
+  const call = (f, body, hdr = { authorization: 'Bearer t' }) => saveSmtp(env, f, () => NOW)(new Request('https://x/f', { method: 'POST', headers: { 'content-type': 'application/json', ...hdr }, body: JSON.stringify(body) }));
+  const good = { action: 'save', host: 'mail.rahim.com', port: 587, username: 'orders@rahim.com', password: 'p4ss', from_email: 'orders@rahim.com', from_name: 'Rahim' };
+  assert.equal((await call(world2({ uid: null }), good)).status, 401);
+  assert.equal((await call(world2(), good, {})).status, 401);
+  assert.equal((await call(world2({ plan: 'starter' }), good)).status, 403);
+  for (const bad of [{ host: 'localhost' }, { host: '10.0.0.1' }, { host: 'a b.com' }, { port: 25 }, { from_email: 'nope' }, { username: '' }, { password: '' }])
+    assert.equal((await call(world2(), { ...good, ...bad })).status, 400, JSON.stringify(bad));
+  const r = await call(world2(), good); assert.equal(r.status, 200);
+  assert.equal(store.owner, 'u1'); assert.equal(store.verified, false); assert.ok(store.verify_req);
+  assert.ok(!JSON.stringify(store).includes('p4ss')); assert.equal(sDec(store.pass_enc, KEY), 'p4ss');
+  // changing other fields without retyping the password keeps the saved one
+  const keep = store.pass_enc;
+  assert.equal((await call(world2(), { ...good, password: '', from_name: 'New name' })).status, 200);
+  assert.equal(store.pass_enc, keep); assert.equal(store.from_name, 'New name');
+  assert.equal((await call(world2(), { action: 'remove' })).status, 200); assert.equal(store.owner, undefined);
+  assert.equal(saveSmtpPlan({ plan: 'growth', paid: false, trial_ends: '2020-01-01' }, NOW), 'starter');
+});

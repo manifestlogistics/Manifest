@@ -34,6 +34,7 @@ jobs:
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           LAUNCH_AT: ${{ vars.LAUNCH_AT }}
           WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          SMTP_ENC_KEY: ${{ secrets.SMTP_ENC_KEY }}
           WHATSAPP_PHONE_ID: ${{ vars.WHATSAPP_PHONE_ID }}
           WHATSAPP_WABA_ID: ${{ vars.WHATSAPP_WABA_ID }}
           SITE_URL: https://manifestlogistics.app
