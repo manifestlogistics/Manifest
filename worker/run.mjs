@@ -410,7 +410,7 @@ export async function main(env, deps) {
           const t = trs.find(x => x.id === s.transporter_id), p = prs.find(x => x.id === s.owner) || {};
           const canMail = !!(t && validEmail(t.email));
           let to = '';
-          if (s.channel === 'both' && deps.wa && t) {
+          if ((s.channel || (s.data || {}).channel) === 'both' && deps.wa && t) {
             to = normPhone(t.phone);
             const pl = await planOf(s.owner);
             if (pl && capOf(pl, 'wa', (deps && deps.limits) || LIMITS) <= 0) to = ''; // WhatsApp is not in this plan
