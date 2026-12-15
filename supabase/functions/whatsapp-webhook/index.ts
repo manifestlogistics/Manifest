@@ -43,7 +43,8 @@ export function makeHandler(env: Record<string, string>, fetchImpl: typeof fetch
       if (!env.WHATSAPP_APP_SECRET || !env.SB_SECRET_KEY || !env.SUPABASE_URL) return text('not set up', 500);
       const raw = await req.text();
       const got = (req.headers.get('x-hub-signature-256') || '').replace(/^sha256=/, '');
-      if (!got || !same(got, await sign(env.WHATSAPP_APP_SECRET, raw))) return text('bad signature', 401);
+      const secret = String(env.WHATSAPP_APP_SECRET).trim(); // a space or new line pasted with the secret must not break it
+      if (!got || !same(got, await sign(secret, raw))) { console.error('bad signature', 'secretLen=' + secret.length, 'hasHeader=' + !!got, 'bodyLen=' + raw.length); return text('bad signature', 401); }
       let rows: any[] = [];
       try { rows = parseMessages(JSON.parse(raw)); } catch (e) { return text('ok'); }
       if (rows.length) {
