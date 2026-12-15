@@ -1516,10 +1516,9 @@ async function smtpSave(){
  const g=i=>($('#'+i).value||'').trim();
  const host=g('sm1'),username=g('sm2'),from_email=g('sm3'),from_name=g('sm6'),port=+$('#sm5').value,password=$('#sm4').value;
  if(!host||!username||!from_email){toast('Please fill in the server, login and send-from address.');return}
- SMTP.busy=true;render();
+ const btn=document.querySelector('[onclick="smtpSave()"]');if(btn){btn.disabled=true;btn.textContent='Saving…'}
  try{await smtpCall({action:'save',host,port,username,password,from_email,from_name});setv('sender','domain');toast('Saved. We are checking the connection. It can take up to 5 minutes.');await smtpLoad()}
- catch(e){toast(e.message)}
- SMTP.busy=false;render()}
+ catch(e){toast(/failed to fetch|networkerror|load failed/i.test(e.message)?'Could not reach Manifest. Check your internet and try again. Your details are still here.':e.message);if(btn){btn.disabled=false;btn.textContent='Save and connect'}}}
 async function smtpRemove(){
  if(!confirm('Disconnect your own email address? Check-ins will go out from Manifest\'s email again.'))return;
  SMTP.busy=true;render();
