@@ -5,6 +5,7 @@ import { WA_BUTTONS, normPhone } from './wa.mjs';
 import { demurrage, zonedStart, localParts, briefingText } from './ops.mjs';
 import { LCODE } from './i18n.mjs';
 import { decrypt } from './secret.mjs';
+import { candidates, isLoginError } from './smtpauto.mjs';
 import { LIMITS, capOf, identOf, replyTag, effPlan, HR, LABELS, buildCheckin, tagFrom, cleanReply, classify, isAuto, isBounce, isSilent, needsReview, nextCheckin, agoText, validEmail, clean } from './lib.mjs';
 
 export function makeDb(url, key, f = globalThis.fetch) {
@@ -304,17 +305,27 @@ export async function main(env, deps) {
     if (deps.smtp && env.SMTP_ENC_KEY) {
       const rows = (await db.get('smtp_creds?select=*&verify_req=not.is.null&limit=10')) || [];
       for (const c of rows) {
-        let ok = false, msg = '';
+        let ok = false, msg = '', won = null;
         try {
-          const t = await deps.smtp.make({ host: c.host, port: c.port, user: c.username, pass: decrypt(c.pass_enc, env.SMTP_ENC_KEY) });
-          try {
-            await t.verify();
-            const to = await ownerEmail(c.owner);
-            if (to) await t.send({ from: { name: c.from_name || 'Manifest', address: c.from_email }, to, subject: 'Manifest: your own email address is connected', text: 'This is a test from Manifest. Check-ins to your transporters will now be sent from ' + c.from_email + '.\n\nIf you did not expect this, open Manifest > Settings > Messaging and choose Manifest\'s email.' });
-            ok = true;
-          } finally { try { t.close(); } catch (e) { /* ignore */ } }
+          const pass = decrypt(c.pass_enc, env.SMTP_ENC_KEY);
+          const list = await candidates({ email: c.from_email, host: c.host, port: c.port, mx: deps.mx });
+          let lastErr = null;
+          for (const cand of list) {
+            let t = null;
+            try {
+              t = await deps.smtp.make({ host: cand.host, port: cand.port, user: c.username, pass });
+              await t.verify();
+              const to = await ownerEmail(c.owner);
+              if (to) await t.send({ from: { name: c.from_name || 'Manifest', address: c.from_email }, to, subject: 'Manifest: your own email address is connected', text: 'This is a test from Manifest. Check-ins to your transporters will now be sent from ' + c.from_email + '.\n\nIf you did not expect this, open Manifest > Settings > Messaging and choose Manifest\'s email.' });
+              ok = true; won = cand; break;
+            } catch (e) {
+              lastErr = e;
+              if (isLoginError(e)) break; // the server answered and refused the login, so another server will not help
+            } finally { try { t && t.close(); } catch (e) { /* ignore */ } }
+          }
+          if (!ok) msg = niceSmtpError(lastErr);
         } catch (e) { msg = niceSmtpError(e); }
-        await db.patch(`smtp_creds?owner=eq.${c.owner}`, { verified: ok, verify_msg: ok ? null : msg, verify_req: null });
+        await db.patch(`smtp_creds?owner=eq.${c.owner}`, { verified: ok, verify_msg: ok ? null : msg, verify_req: null, ...(won ? { host: won.host, port: won.port } : {}) });
         log('own email check:', ok ? 'connected' : 'failed ' + msg);
       }
     }
@@ -615,6 +626,6 @@ if (process.argv[1] && process.argv[1].endsWith('run.mjs')) {
   try { inbox = await makeInbox(env.GMAIL_USER, env.GMAIL_APP_PASSWORD); } catch (e) { console.error('Could not open the inbox:', e.message); }
   let wa = null;
   if (env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID) { const { makeWA } = await import('./wa.mjs'); wa = makeWA({ token: env.WHATSAPP_TOKEN, phoneId: env.WHATSAPP_PHONE_ID, wabaId: env.WHATSAPP_WABA_ID }); }
-  try { const s = await main(env, { db, mailer, inbox, wa, smtp }); if (!inbox && !mailer) process.exitCode = 1; }
+  try { const s = await main(env, { db, mailer, inbox, wa, smtp, mx: async d => (await (await import('node:dns')).promises.resolveMx(d)).sort((a, b) => a.priority - b.priority).map(x => x.exchange) }); if (!inbox && !mailer) process.exitCode = 1; }
   finally { try { inbox && await inbox.close(); } catch (e) {} try { mailer && mailer.close(); } catch (e) {} }
 }

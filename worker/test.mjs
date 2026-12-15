@@ -691,3 +691,38 @@ test('save-smtp: needs sign-in and a paid plan, validates, stores only the encry
   assert.equal((await call(world2(), { action: 'remove' })).status, 200); assert.equal(store.owner, undefined);
   assert.equal(saveSmtpPlan({ plan: 'growth', paid: false, trial_ends: '2020-01-01' }, NOW), 'starter');
 });
+
+/* ---- automatic mail server ---- */
+import { candidates as smtpCands, guessHost as smtpGuess, isLoginError } from './smtpauto.mjs';
+test('the mail server is worked out from the email address', async () => {
+  assert.deepEqual(smtpGuess('a@gmail.com'), { host: 'smtp.gmail.com', port: 465 });
+  assert.deepEqual(smtpGuess('a@hotmail.co.uk'), { host: 'smtp-mail.outlook.com', port: 587 });
+  assert.deepEqual(smtpGuess('a@rahim.com'), { host: 'mail.rahim.com', port: 465 });
+  assert.equal(smtpGuess('nope'), null);
+  // a business domain hosted on Google Workspace / Microsoft 365 / Namecheap is found through its MX record
+  let c = await smtpCands({ email: 'a@rahim.com', host: 'mail.rahim.com', port: 465, mx: async () => ['aspmx.l.google.com'] });
+  assert.deepEqual(c.slice(0, 2), [{ host: 'mail.rahim.com', port: 465 }, { host: 'smtp.gmail.com', port: 465 }]);
+  c = await smtpCands({ email: 'a@rahim.com', mx: async () => ['rahim-com.mail.protection.outlook.com'] });
+  assert.deepEqual(c[0], { host: 'smtp.office365.com', port: 587 });
+  c = await smtpCands({ email: 'a@rahim.com', mx: async () => ['mx1.privateemail.com'] });
+  assert.deepEqual(c[0], { host: 'mail.privateemail.com', port: 465 });
+  // no MX answer: common guesses, no duplicates, never too many
+  c = await smtpCands({ email: 'a@rahim.com', host: 'mail.rahim.com', port: 465, mx: async () => { throw new Error('ENOTFOUND'); } });
+  assert.deepEqual(c.map(x => x.host + ':' + x.port), ['mail.rahim.com:465', 'mail.rahim.com:587', 'smtp.rahim.com:465', 'smtp.rahim.com:587']);
+  assert.ok(isLoginError({ code: 'EAUTH', message: 'x' })); assert.ok(!isLoginError({ code: 'ETIMEDOUT', message: 'x' }));
+});
+
+test('a wrong server is skipped, the right one is remembered, and a refused login stops the search', async () => {
+  const tried = [];
+  const smtp = { make: async cfg => ({ verify: async () => { tried.push(cfg.host + ':' + cfg.port); if (cfg.host !== 'smtp.gmail.com') { const e = new Error('connect ETIMEDOUT'); e.code = 'ETIMEDOUT'; throw e; } }, send: async () => {}, close() {} }) };
+  let db = fakeDb(ownWorld({ verified: false, verify_req: ago(1), host: 'mail.rahim.com', port: 465, from_email: 'orders@rahim.com' }));
+  await main(ENVO, { db, now: NOW, inbox: noInbox, mailer: { send: async () => {} }, aiRead: null, smtp, mx: async () => ['aspmx.l.google.com'], log: () => {} });
+  assert.deepEqual(tried, ['mail.rahim.com:465', 'smtp.gmail.com:465']);
+  const c = db.T.smtp_creds[0]; assert.deepEqual([c.verified, c.host, c.port], [true, 'smtp.gmail.com', 465]);
+  // a refused login is a password problem, so no other servers are tried
+  const t2 = [];
+  const bad = { make: async cfg => ({ verify: async () => { t2.push(cfg.host); const e = new Error('Invalid login'); e.code = 'EAUTH'; throw e; }, send: async () => {}, close() {} }) };
+  db = fakeDb(ownWorld({ verified: false, verify_req: ago(1) }));
+  await main(ENVO, { db, now: NOW, inbox: noInbox, mailer: { send: async () => {} }, aiRead: null, smtp: bad, mx: async () => [], log: () => {} });
+  assert.equal(t2.length, 1); assert.match(db.T.smtp_creds[0].verify_msg, /refused the login/);
+});

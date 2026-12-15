@@ -1499,25 +1499,34 @@ function lockNote(p){return`<span class="lock">${p==='next'?'Needs a bigger plan
 var SMTP={st:null,loaded:false,loading:false,busy:false};
 async function smtpLoad(){SMTP.loading=true;try{const r=await fetch(SB_URL+'/rest/v1/rpc/smtp_status',{method:'POST',headers:await sbAuthH({'Content-Type':'application/json'}),body:'{}'});SMTP.st=r.ok?((await r.json())||null):null}catch(e){}SMTP.loading=false;SMTP.loaded=true;render()}
 function ownEmailOn(){if(!plan().domain){toast('Sending from your own email address is part of the Growth plan and above.');return}setv('sender','domain');render()}
+function smtpGuess(email){const d=(String(email).split('@')[1]||'').trim().toLowerCase();if(!d)return{host:'',port:465};
+ const T=[[/^(gmail|googlemail)\.com$/,'smtp.gmail.com',465],[/^(outlook|hotmail|live|msn)\.[a-z.]+$/,'smtp-mail.outlook.com',587],[/^(yahoo|ymail|rocketmail)\.[a-z.]+$/,'smtp.mail.yahoo.com',465],[/^(icloud|me|mac)\.com$/,'smtp.mail.me.com',587],[/^zoho\.(com|eu|in)$/,'smtp.zoho.com',465],[/^aol\.com$/,'smtp.aol.com',465]];
+ const h=T.find(r=>r[0].test(d));return h?{host:h[1],port:h[2]}:{host:'mail.'+d,port:465}}
 function ownEmailForm(){
  if(!SMTP.loaded&&!SMTP.loading)setTimeout(smtpLoad,0);
  const c=SMTP.st||{},on=!!SMTP.st,b=SMTP.busy;
+ const failed=on&&!c.pending&&!c.verified;
  const status=!on?'':c.pending?`<div class="sm" style="background:var(--amber-bg);color:var(--amber-tx);padding:10px 12px;border-radius:10px;margin:0 0 12px">Checking the connection. This can take up to 5 minutes. <a href="#" onclick="smtpLoad();return false">Check again</a></div>`
   :c.verified?`<div class="sm" style="background:var(--green-bg);color:var(--green-tx);padding:10px 12px;border-radius:10px;margin:0 0 12px"><b>Connected.</b> Check-ins to your transporters now go out from ${esc(c.from_email)}.${c.msg?'<br>'+esc(c.msg):''}</div>`
   :`<div class="sm" style="background:var(--red-bg);color:var(--red-tx);padding:10px 12px;border-radius:10px;margin:0 0 12px"><b>Not connected.</b> ${esc(c.msg||'Please check the details and save again.')}<br>Until it connects, Manifest's email is used, so nothing stops.</div>`;
- return`${status}<div class="field"><label for="sm1">Email server</label><input id="sm1" type="text" value="${esc(c.host||'')}" placeholder="mail.yourcompany.com" autocomplete="off" autocapitalize="off"></div>
- <div class="row2"><div class="field"><label for="sm5">Port</label><select id="sm5"><option value="465" ${c.port!==587?'selected':''}>465 (SSL)</option><option value="587" ${c.port===587?'selected':''}>587 (STARTTLS)</option></select></div><div class="field"><label for="sm2">Email login</label><input id="sm2" type="text" value="${esc(c.username||'')}" placeholder="orders@yourcompany.com" autocomplete="off" autocapitalize="off"></div></div>
- <div class="field"><label for="sm4">Email password</label><input id="sm4" type="password" autocomplete="new-password" placeholder="${on?'Saved and encrypted. Leave blank to keep it.':'Your email password or app password'}"></div>
- <div class="row2"><div class="field"><label for="sm3">Send from</label><input id="sm3" type="email" value="${esc(c.from_email||'')}" placeholder="updates@yourcompany.com" autocomplete="off"></div><div class="field"><label for="sm6">Name shown</label><input id="sm6" type="text" value="${esc(c.from_name||'')}" placeholder="${esc(S.settings.biz||'Your business')}" maxlength="70"></div></div>
- <p class="xs mute" style="margin-bottom:12px">Your password is encrypted before it is saved and is never shown again. Gmail and Outlook need an <b>app password</b>. Replies still come to Manifest, so we can read them for you.</p>
+ const adv=!!(c.from_email&&c.username&&c.username!==c.from_email);
+ return`${status}<div class="field"><label for="sm0">Your email address</label><input id="sm0" type="email" value="${esc(c.from_email||'')}" placeholder="you@yourcompany.com" autocomplete="off" autocapitalize="off"></div>
+ <div class="field"><label for="sm4">Email password</label><input id="sm4" type="password" autocomplete="new-password" placeholder="${on?'Saved and encrypted. Leave blank to keep it.':'Your email password'}"></div>
+ <div class="field"><label for="sm6">Name shown to transporters</label><input id="sm6" type="text" value="${esc(c.from_name||'')}" placeholder="${esc(S.settings.biz||'Your business')}" maxlength="70"></div>
+ <details style="margin:0 0 12px"><summary class="sm" style="cursor:pointer"><b>Gmail, Outlook or Yahoo?</b> You need an app password</summary><div class="xs mute" style="margin-top:8px;line-height:1.6;padding-top:8px">These providers do not accept your normal password. Make an app password and paste it above:<br>Gmail: <b>myaccount.google.com/apppasswords</b> (turn on 2-step verification first)<br>Outlook: <b>account.microsoft.com/security</b> then App passwords<br>Yahoo: <b>login.yahoo.com/account/security</b> then Generate app password<br>Other business emails (Namecheap, Zoho, GoDaddy…) use the normal password.</div></details>
+ <details ${failed?'open':''} style="margin:0 0 12px"><summary class="sm" style="cursor:pointer">Advanced: server, port and login</summary><div style="padding-top:10px"><p class="xs mute" style="margin-bottom:8px">Only needed if the automatic connection fails. Leave empty to let Manifest find your server.</p>
+ <div class="field"><label for="sm1">Email server</label><input id="sm1" type="text" value="${adv||failed?esc(c.host||''):''}" placeholder="mail.yourcompany.com" autocomplete="off" autocapitalize="off"></div>
+ <div class="row2"><div class="field"><label for="sm5">Port</label><select id="sm5"><option value="">Automatic</option><option value="465" ${(adv||failed)&&c.port===465?'selected':''}>465 (SSL)</option><option value="587" ${(adv||failed)&&c.port===587?'selected':''}>587 (STARTTLS)</option></select></div><div class="field"><label for="sm2">Login, if different</label><input id="sm2" type="text" value="${adv?esc(c.username||''):''}" placeholder="same as your email" autocomplete="off" autocapitalize="off"></div></div></div></details>
+ <p class="xs mute" style="margin-bottom:12px">Your password is encrypted before it is saved and is never shown again. Replies still come to Manifest, so we can read them for you.</p>
  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" ${b?'disabled':''} onclick="smtpSave()">${b?'Saving…':on?'Save and check again':'Save and connect'}</button>${on?`<button class="btn" ${b?'disabled':''} onclick="smtpRemove()">Disconnect</button>`:''}</div>`}
 async function smtpCall(body){const r=await fetch(SB_URL+'/functions/v1/save-smtp',{method:'POST',headers:await sbAuthH({'Content-Type':'application/json'}),body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Could not save. Please try again.')}
 async function smtpSave(){
- const g=i=>($('#'+i).value||'').trim();
- const host=g('sm1'),username=g('sm2'),from_email=g('sm3'),from_name=g('sm6'),port=+$('#sm5').value,password=$('#sm4').value;
- if(!host||!username||!from_email){toast('Please fill in the server, login and send-from address.');return}
+ const g=i=>(($('#'+i)||{}).value||'').trim();
+ const email=g('sm0').toLowerCase(),from_name=g('sm6'),password=$('#sm4').value;
+ if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){toast('Please enter your email address.');return}
+ const guess=smtpGuess(email),host=g('sm1')||guess.host,port=g('sm1')?(+$('#sm5').value||465):(+$('#sm5').value||guess.port),username=g('sm2')||email;
  const btn=document.querySelector('[onclick="smtpSave()"]');if(btn){btn.disabled=true;btn.textContent='Saving…'}
- try{await smtpCall({action:'save',host,port,username,password,from_email,from_name});setv('sender','domain');toast('Saved. We are checking the connection. It can take up to 5 minutes.');await smtpLoad()}
+ try{await smtpCall({action:'save',host,port,username,password,from_email:email,from_name});setv('sender','domain');toast('Saved. We are checking the connection. It can take up to 5 minutes.');await smtpLoad()}
  catch(e){toast(/failed to fetch|networkerror|load failed/i.test(e.message)?'Could not reach Manifest. Check your internet and try again. Your details are still here.':e.message);if(btn){btn.disabled=false;btn.textContent='Save and connect'}}}
 async function smtpRemove(){
  if(!confirm('Disconnect your own email address? Check-ins will go out from Manifest\'s email again.'))return;
@@ -1527,7 +1536,7 @@ async function smtpRemove(){
 function sChan(){const s=S.settings,P=plan();
  const pl=V.pl||'English';const prev=msgText(pl,null);const custom=(s.tpl||DEFTPL).trim()!==DEFTPL;
  return`<div class="card"><h2 style="margin-bottom:4px">Who your messages come from</h2><p class="sm mute" style="margin-bottom:12px">This is the email address your transporters will see.</p>
- <div class="seg" style="margin-bottom:14px"><button class="${s.sender==='shared'?'on':''}" onclick="setv('sender','shared');render()">Manifest's email</button><button class="${s.sender==='domain'?'on':''}" onclick="ownEmailOn()">My own email address</button></div>
+ <div class="seg" style="margin-bottom:14px"><button class="${s.sender==='shared'?'on':''}" onclick="setv('sender','shared');render()">Manifest's email · no setup</button><button class="${s.sender==='domain'?'on':''}" onclick="ownEmailOn()">My own email address</button></div>
  ${s.sender==='domain'&&P.domain?ownEmailForm():`<p class="sm mute">Messages go out from Manifest's email, with your business name on them.${P.domain?'':' '+'<br>'+lockNote('Growth')+' to send from your own email address.'}</p>`}
  ${waBlock()}</div>
  <div class="card" style="margin-top:14px"><h2 style="margin-bottom:4px">How often we ask</h2><p class="sm mute" style="margin-bottom:12px">We'll use these for every new shipment. You can change them later.</p>
