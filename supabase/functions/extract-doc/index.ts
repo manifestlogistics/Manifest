@@ -78,7 +78,7 @@ export function makeHandler(env: Record<string, string>, fetchImpl: typeof fetch
       if (r.ok) {
         const j = await r.json();
         const txt = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts && j.candidates[0].content.parts.map((p: any) => p.text || '').join('');
-        try { return cleanDoc(JSON.parse(String(txt || '').replace(/^```json|```$/g, '').trim())); } catch (_e) { throw new Error('unreadable'); }
+        try { return cleanDoc(JSON.parse(String(txt || '').replace(/^`{3}json|`{3}$/g, '').trim())); } catch (_e) { throw new Error('unreadable'); }
       }
       if (![429, 500, 503].includes(r.status)) break;
     }
