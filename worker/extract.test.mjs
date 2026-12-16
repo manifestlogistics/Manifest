@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeHandler, cleanDoc, planNow } from '../supabase/functions/extract-doc/index.ts';
+import { makeHandler, cleanDoc, planNow, validContainer } from '../supabase/functions/extract-doc/index.ts';
 
 const OWNER = '11111111-1111-1111-1111-111111111111', MEMBER = '22222222-2222-2222-2222-222222222222';
 const env = { SUPABASE_URL: 'https://x.supabase.co', SB_SECRET_KEY: 'sb_secret_x', GEMINI_API_KEY: 'g', SITE_URL: 'https://s.app' };
@@ -28,7 +28,7 @@ const req = (body, auth = 'Bearer tok') => new Request('https://x/functions/v1/e
 const run = async (w, body, auth) => { const h = makeHandler(env, w.f, () => Date.parse('2026-12-04T00:00:00Z'), async () => {}); const r = await h(req(body, auth)); return [r.status, await r.json()]; };
 
 test('cleaning keeps only safe values', () => {
-  assert.deepEqual(cleanDoc({ type: 'invoice', number: ' A  1 ', date: '2026-13-40', ref: 5 }), { type: 'Invoice', number: 'A 1', date: '', ref: '5', lastFreeDay: '', eta: '', portArrival: '' });
+  assert.deepEqual(cleanDoc({ type: 'invoice', number: ' A  1 ', date: '2026-13-40', ref: 5 }), { type: 'Invoice', number: 'A 1', date: '', ref: '5', lastFreeDay: '', eta: '', portArrival: '', containers: [], containerUnclear: false, origin: '', dest: '', shipper: '' });
   assert.equal(cleanDoc({ type: 'arrival notice', last_free_day: '2026-12-15' }).lastFreeDay, '2026-12-15');
   assert.equal(cleanDoc({ type: 'weird thing' }).type, 'Other');
   assert.equal(cleanDoc(null).type, '');
@@ -65,4 +65,17 @@ test('team members may use the owner\'s reads, strangers and viewers may not', a
   assert.equal(JSON.parse(w.calls.find(c => c[0].includes('/rpc/spend'))[1].body).o, OWNER);
   [s] = await run(world({ uid: MEMBER, team: [] }), { owner: OWNER, mime: 'application/pdf', data: PDF }); assert.equal(s, 403);
   [s] = await run(world({ uid: MEMBER, team: [{ role: 'viewer' }] }), { owner: OWNER, mime: 'application/pdf', data: PDF }); assert.equal(s, 403);
+});
+
+test('container numbers are checked with the ISO 6346 check digit, bad ones are dropped, never guessed', () => {
+  assert.equal(validContainer('CSQU3054383'), 'CSQU3054383');
+  assert.equal(validContainer('csqu 305438-3'), 'CSQU3054383');
+  assert.equal(validContainer('MSCU1234567'), '');
+  assert.equal(validContainer('CSQU305438'), '');
+  assert.equal(validContainer('CSQX3054383'), '');
+  assert.equal(validContainer(null), '');
+  let d = cleanDoc({ type: 'Bill of Lading', container_numbers: ['CSQU3054383', 'csqu3054383', 'MSCU1234567'], port_of_loading: ' Singapore ', port_of_discharge: 'Karachi', shipper: 'Lakeview  Electronics Co.' });
+  assert.deepEqual([d.containers, d.containerUnclear, d.origin, d.dest, d.shipper], [['CSQU3054383'], false, 'Singapore', 'Karachi', 'Lakeview Electronics Co.']);
+  d = cleanDoc({ container_number: 'MSCU1234567' }); assert.deepEqual([d.containers, d.containerUnclear], [[], true]);
+  assert.equal(cleanDoc({ container_numbers: 'CSQU3054383' }).containers[0], 'CSQU3054383');
 });

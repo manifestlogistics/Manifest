@@ -12,6 +12,14 @@ export const AI_CAP = { starter: 10, growth: 250, pro: 1500, enterprise: 1000000
 const MIMES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif'];
 const MAX_B64 = 8.5 * 1024 * 1024; // about 6 MB of file
 
+// ISO 6346: 3 letters + U/J/Z/R + 6 digits + a check digit. A number that fails the check is dropped, never guessed.
+export function validContainer(raw: any) {
+  const c = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!/^[A-Z]{3}[UJZR]\d{7}$/.test(c)) return '';
+  const val = (ch: string) => { if (/\d/.test(ch)) return +ch; let n = ch.charCodeAt(0) - 55; n += Math.floor((n - 1) / 10); return n; };
+  let sum = 0; for (let i = 0; i < 10; i++) sum += val(c[i]) * 2 ** i;
+  return (sum % 11) % 10 === +c[10] ? c : '';
+}
 export function cleanDoc(j: any) {
   const o = j && typeof j === 'object' ? j : {};
   const t = String(o.type || '').trim();
@@ -22,7 +30,10 @@ export function cleanDoc(j: any) {
   if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > 31 || +m[1] < 2000 || +m[1] > 2100) date = '';
   const ref = String(o.ref || '').replace(/\s+/g, ' ').trim().slice(0, 60);
   const day = (v: any) => { const x = String(v || '').trim(); const k = /^(\d{4})-(\d{2})-(\d{2})$/.exec(x); return k && +k[1] >= 2000 && +k[1] <= 2100 && +k[2] >= 1 && +k[2] <= 12 && +k[3] >= 1 && +k[3] <= 31 ? x : ''; };
-  return { type, number, date, ref, lastFreeDay: day(o.last_free_day), eta: day(o.eta), portArrival: day(o.port_arrival) };
+  const raw = ([] as any[]).concat(o.container_numbers || o.container_number || []).filter(Boolean);
+  const containers = [...new Set(raw.map(validContainer).filter(Boolean))].slice(0, 20);
+  const text = (v: any, n: number) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, n);
+  return { type, number, date, ref, lastFreeDay: day(o.last_free_day), eta: day(o.eta), portArrival: day(o.port_arrival), containers, containerUnclear: raw.length > 0 && !containers.length, origin: text(o.port_of_loading, 60), dest: text(o.port_of_discharge, 60), shipper: text(o.shipper, 80) };
 }
 
 export function planNow(b: any, now = Date.now()) {
@@ -57,7 +68,7 @@ export function makeHandler(env: Record<string, string>, fetchImpl: typeof fetch
 
   async function gemini(mime: string, data: string) {
     const model = env.GEMINI_MODEL || 'gemini-flash-latest';
-    const prompt = 'You read one shipping or trade document (bill of lading, invoice, packing list, customs form, delivery note, certificate, insurance). Return JSON only with these keys: "type" (exactly one of: ' + DTYPES.join(', ') + '), "number" (the document\'s own number, like the BL number or invoice number, or empty), "date" (the document date as YYYY-MM-DD, or empty), "ref" (a shipment, booking or container reference printed on it, or empty), "last_free_day" (the last free day at the port or terminal, from an arrival notice, as YYYY-MM-DD, or empty), "eta" (the vessel arrival date as YYYY-MM-DD, or empty), "port_arrival" (the date the container arrived or was discharged, as YYYY-MM-DD, or empty). Never guess: use an empty string when it is not clearly printed.';
+    const prompt = 'You read one shipping or trade document (bill of lading, invoice, packing list, customs form, delivery note, certificate, insurance). Return JSON only with these keys: "type" (exactly one of: ' + DTYPES.join(', ') + '), "number" (the document\'s own number, like the BL number or invoice number, or empty), "date" (the document date as YYYY-MM-DD, or empty), "ref" (a shipment, booking or container reference printed on it, or empty), "last_free_day" (the last free day at the port or terminal, from an arrival notice, as YYYY-MM-DD, or empty), "eta" (the vessel arrival date as YYYY-MM-DD, or empty), "port_arrival" (the date the container arrived or was discharged, as YYYY-MM-DD, or empty), "container_numbers" (a list of every shipping container number printed, each like MSKU1234567: four letters then seven digits; empty list if none), "port_of_loading" (the port the cargo ships from, or empty), "port_of_discharge" (the port it arrives at, or empty), "shipper" (the shipper or exporter name, or empty). Never guess: use an empty string when it is not clearly printed.';
     const body = { contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data } }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } };
     let last = 0;
     for (const delay of [0, 3000, 8000]) {

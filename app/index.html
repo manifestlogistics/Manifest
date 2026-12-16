@@ -1229,10 +1229,11 @@ async function ndAI(){const f=V.nd&&V.nd.file,b=$('#nd-ai'),m=$('#nd-aim');if(!f
   if(j.type&&DTYPES.includes(j.type))$('#nd-t').value=j.type;
   if(j.number)$('#nd-n').value=j.number;
   if(j.date)$('#nd-d').value=j.date;
-  V.nd.x={lfd:j.lastFreeDay||'',eta:j.eta||'',pa:j.portArrival||''};
-  if(j.ref&&!$('#nd-s').value){const k=String(j.ref).toLowerCase(),sh=S.shipments.find(x=>!x.deletedAt&&String(x.ref||'').toLowerCase()===k);if(sh)$('#nd-s').value=String(sh.id)}
+  V.nd.x={lfd:j.lastFreeDay||'',eta:j.eta||'',pa:j.portArrival||'',cn:(j.containers||[])[0]||'',from:j.origin||'',to:j.dest||'',sup:j.shipper||''};
+  if(!$('#nd-s').value){const keys=[j.ref,j.number,...(j.containers||[])].filter(Boolean).map(v=>String(v).toLowerCase().replace(/\s+/g,'')),sh=keys.length&&S.shipments.find(x=>!x.deletedAt&&[x.ref,x.containerId,x.bol].filter(Boolean).some(v=>keys.includes(String(v).toLowerCase().replace(/\s+/g,''))));if(sh)$('#nd-s').value=String(sh.id)}
   const got=[j.type,j.number,j.date].filter(Boolean).length;
-  m.textContent=got?'Filled in by AI. Please check it before you save.':'The AI could not find clear details in this file. Please type them.';
+  const xs=V.nd.x,more=[xs.cn&&'container '+xs.cn,xs.from&&xs.to&&xs.from+' to '+xs.to].filter(Boolean);
+  m.textContent=(got?'Filled in by AI. Please check it before you save.':'The AI could not find clear details in this file. Please type them.')+(more.length?' Also found: '+more.join(', ')+'. Empty fields on the shipment will be filled in.':'')+(j.containerUnclear?' A container number was printed but looked unclear, so please type it.':'');
   b.textContent='Fill in again'
  }catch(e){m.textContent=e.message||'The AI could not read that file. Please type the details.';b.textContent='Extract with AI'}
  b.disabled=false}
@@ -1245,7 +1246,9 @@ async function saveNewDoc(){const er=$('#nd-err'),b=$('#nd-b'),f=V.nd&&V.nd.file
  b.disabled=true;b.textContent='Saving…';
  if(f&&!metaOnly()){try{await sbUpload(path,f)}catch(e){er.textContent=e.message;b.disabled=false;b.textContent='Save document';return}}
  const d={id,sid:sh?sh.id:null,type:$('#nd-t').value,number:$('#nd-n').value.trim(),date:$('#nd-d').value,notes:$('#nd-o').value.trim(),name:f?f.name:($('#nd-t').value+($('#nd-n').value.trim()?' '+$('#nd-n').value.trim():'')),bytes:f&&!metaOnly()?f.size:0,mime:f?f.type||'':'',path:metaOnly()?'':path,ts:Date.now()};
- (S.vault=S.vault||[]).unshift(d);const x=V.nd&&V.nd.x;if(sh&&x){if(x.lfd)sh.lastFreeDay=x.lfd;if(x.pa&&!sh.portArrival)sh.portArrival=x.pa;if(x.lfd)sh.tl.unshift({by:S.user.email,ts:Date.now(),type:'rep',text:'Last free day '+x.lfd+' read from '+d.type+' by AI'})}
+ (S.vault=S.vault||[]).unshift(d);const x=V.nd&&V.nd.x;if(sh&&x){if(x.lfd)sh.lastFreeDay=x.lfd;if(x.pa&&!sh.portArrival)sh.portArrival=x.pa;if(x.lfd)sh.tl.unshift({by:S.user.email,ts:Date.now(),type:'rep',text:'Last free day '+x.lfd+' read from '+d.type+' by AI'});
+  const fill=[];if(x.cn&&!sh.containerId&&sh.mode!=='local'){sh.containerId=x.cn;fill.push('container '+x.cn)}if(x.from&&!sh.origin){sh.origin=x.from;fill.push('from '+x.from)}if(x.to&&!sh.dest){sh.dest=x.to;fill.push('to '+x.to)}if(x.sup&&!sh.supplier){sh.supplier=x.sup;fill.push('supplier '+x.sup)}
+  if(fill.length)sh.tl.unshift({by:S.user.email,ts:Date.now(),type:'rep',text:'Filled in from '+d.type+' by AI: '+fill.join(', ')})}
  if(sh&&d.number&&/lading/i.test(d.type)&&!sh.bol)sh.bol=d.number;if(sh)sh.tl.unshift({by:S.user.email,ts:Date.now(),type:'rep',text:d.type+(d.number?' '+d.number:'')+' added by '+S.user.name});
  save();closeModal();toast('Document saved');render()}
 async function vUrl(id,dl){const d=(S.vault||[]).find(x=>x.id===id);if(!d)return null;try{const u=await sbSign(d.path);return dl?u+'&download='+encodeURIComponent(d.name):u}catch(e){toast(e.message);return null}}
