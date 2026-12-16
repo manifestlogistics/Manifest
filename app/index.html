@@ -898,10 +898,12 @@ async function oauthReturn(h){
  SESS={access_token:h.get('access_token'),refresh_token:h.get('refresh_token')||'',expires_at:Math.floor(Date.now()/1000)+(+h.get('expires_in')||3600),user:{id:'',email:''}};
  history.replaceState(null,'',location.pathname);
  const u=await gotrue('/user',{method:'GET',auth:true});SESS.user={id:u.id,email:u.email};sessSave();
- await loadCloud();
+ const go=async()=>{await loadCloud();
  const fresh=u.created_at&&u.last_sign_in_at&&Math.abs(Date.parse(u.last_sign_in_at)-Date.parse(u.created_at))<120000;
  if(fresh&&S.settings.setup===undefined){const m=u.user_metadata||{};S.user.name=m.full_name||m.name||uname(u.email);S.user.username=uname(u.email);S.settings.setup=false;save();await flush()}
- enter()}
+ enter()};
+ if(await mfaCheck(go))return;
+ await go()}
 function showWelcome(msg){
  $('#app').classList.add('hide');bkOn();const w=$('#welcome');
  const setup=!!(SESS&&S&&S.settings&&S.settings.setup===false);
@@ -1657,12 +1659,12 @@ function vSet(){const admin=isAdmin();if(V.set==='hub'&&matchMedia('(min-width:9
  <div style="max-width:${V.set==='billing'?'none':'760px'}">${body}</div>`}
 
 /* ============ security ============ */
-function sSec(){const t=V.sec;if(t==='pw')return secPw();if(t==='forgot')return secForgot();if(t==='email')return secEmail();if(t==='devices')return secDev();
+function sSec(){const t=V.sec;if(t==='mfa')return secMfa();if(t==='pw')return secPw();if(t==='forgot')return secForgot();if(t==='email')return secEmail();if(t==='devices')return secDev();
  const team=isTeamPlan(),row=(l,sub,k)=>`<button class="srow" onclick="secGo('${k}')"><div><b>${l}</b><div class="xs mute">${sub}</div></div><span>›</span></button>`;
- return`<div class="card" style="padding:4px 16px">${row('Reset password','Change the password you log in with','pw')}${team?'':row('Add or change email','See and change the email on your account','email')}${row('Active sessions and devices','See where you are logged in','devices')}</div>
+ return`<div class="card" style="padding:4px 16px">${row('Reset password','Change the password you log in with','pw')}${row('Two-factor sign-in','Ask for a code from your phone when you log in','mfa')}${team?'':row('Add or change email','See and change the email on your account','email')}${row('Active sessions and devices','See where you are logged in','devices')}</div>
  ${team&&curRole()==='owner'&&!S.ws?wsSec():''}
  <div class="card" style="margin-top:14px"><div class="btnrow"><button class="btn bk" onclick="signOut()">Log out</button><button class="btn bk red" onclick="delStart()">Delete account</button></div></div>`}
-function secGo(k){V.sec=k;V.em=0;V.sf={step:1,email:'',from:null};if(k==='devices'){V.dsel=false;V.dpick=new Set();devLoad()}render()}
+function secGo(k){V.sec=k;V.em=0;if(k==='mfa')mfaLoad();V.sf={step:1,email:'',from:null};if(k==='devices'){V.dsel=false;V.dpick=new Set();devLoad()}render()}
 function secPw(){return`<div class="card"><h2 style="margin-bottom:12px">Reset password</h2>
  <div class="field"><label for="pw0">Current password</label><input id="pw0" type="password" autocomplete="current-password"><a href="#" class="xs lnk" onclick="event.preventDefault();secForgotGo('pw')">Forgot password?</a></div>
  <div class="field"><label for="pw1">New password</label><input id="pw1" type="password" autocomplete="new-password"><span class="xs mute">${PWHELP}</span></div>
@@ -1734,7 +1736,7 @@ function wsSec(){const ws=S.settings.ws||(S.settings.ws={on:false,domains:[],tim
  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><b>Allowed email domains</b><div class="xs mute">Block invites to any other email domain. Off by default, so you can invite brokers and agents who use Gmail.</div></div><button class="sw ${ws.on?'on':''}" role="switch" aria-checked="${!!ws.on}" aria-label="Restrict email domains" onclick="wsSet('on',${!ws.on})"><i></i></button></div>
  <div class="tags" style="margin-top:10px">${ws.domains.map((d,i)=>`<span class="tag">${esc(d)}<button aria-label="Remove ${esc(d)}" onclick="wsDel(${i})">×</button></span>`).join('')}</div>
  <div style="display:flex;gap:8px;margin-top:8px"><input id="ws-d" type="text" placeholder="@acmelogistics.com" autocomplete="off" style="flex:1" onkeydown="if(event.key==='Enter'){event.preventDefault();wsAdd()}"><button class="btn" onclick="wsAdd()">Add</button></div><div id="ws-err" class="xs" style="color:var(--red-tx);min-height:16px"></div>
- <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px;display:flex;justify-content:space-between;align-items:center;gap:10px"><div><b>Two-factor sign-in (2FA)</b><div class="xs mute">Authenticator-app sign-in for you and your members is coming soon. Until then, use a strong, unique password.</div></div><span class="badge">Coming soon</span></div>
+ <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px;display:flex;justify-content:space-between;align-items:center;gap:10px"><div><b>Two-factor sign-in (2FA)</b><div class="xs mute">Each person turns it on for their own account under Settings, Security. It asks for a code from their phone when they log in.</div></div></div>
  <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px"><label for="ws-t"><b>Session timeout</b></label><div class="xs mute" style="margin-bottom:6px">Logs out people who have not used Manifest for this long.</div><select id="ws-t" onchange="wsSet('timeout',+this.value)">${[7,14,30].map(n=>`<option value="${n}" ${ws.timeout===n?'selected':''}>${n} days</option>`).join('')}</select></div></div>`}
 function wsSet(k,v){const ws=S.settings.ws;ws[k]=v;save();render()}
 function wsDel(i){S.settings.ws.domains.splice(i,1);save();render()}
@@ -2005,6 +2007,60 @@ function showLoading(){$('#app').classList.add('hide');bkOn();const w=$('#welcom
 function pickMode(b){[...b.parentElement.children].forEach(x=>x.classList.toggle('on',x===b))}
 function authTab(m){AUTH.mode=m;AUTH.step=0;showWelcome()}
 function uname(e){return String(e||'user').split('@')[0].toLowerCase().replace(/[^a-z0-9_.]/g,'').slice(0,20)||'user'}
+/* two-factor sign-in (authenticator app, Supabase MFA) */
+function jwtAal(t){try{return JSON.parse(atob(String(t).split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).aal||'aal1'}catch(e){return 'aal1'}}
+async function mfaFactor(){const u=await gotrue('/user',{method:'GET',auth:true});const f=((u&&u.factors)||[]).find(x=>x.factor_type==='totp'&&x.status==='verified');return f?f.id:''}
+function setSess2(j){const u=SESS&&SESS.user;setSess(j);if(!SESS.user.id&&u){SESS.user=u;sessSave()}}
+async function mfaProve(fid,code){const ch=await gotrue('/factors/'+fid+'/challenge',{auth:true,body:{}});const j=await gotrue('/factors/'+fid+'/verify',{auth:true,body:{challenge_id:ch.id,code}});setSess2(j)}
+const mfaMsg=x=>x.net?x.message:x.status===429?'Too many tries. Please wait a minute and try again.':'That code is wrong or has expired. Please try again.';
+/** After the password is right: if this account uses two-factor and the session is not yet verified, ask for the code. Returns true when it took over the screen. */
+async function mfaCheck(next){
+ let fid='';try{fid=await mfaFactor()}catch(e){if(e.net)throw e;fid=''}
+ if(fid&&jwtAal(SESS.access_token)!=='aal2'){AUTH.mfa={fid,next};showMfa();return true}
+ return false}
+function showMfa(msg){
+ $('#app').classList.add('hide');bkOn();const w=$('#welcome');
+ w.innerHTML=`<header class="bk-top"><a class="brand" href="/">${bkLogo()}Manifest</a><button class="lnk" onclick="signOut()">Log out</button></header><main class="bk-main"><div class="bk-box">${msg?`<div class="bk-note" role="status">${esc(msg)}</div>`:''}<form class="bk-card" novalidate onsubmit="return mfaLogin(event)"><h1>Two-factor sign-in</h1><p class="bk-sub">Open your authenticator app and enter the 6-digit code for Manifest.</p>
+ <div class="bk-f"><label for="mf-c">6-digit code</label><input id="mf-c" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456"></div>
+ <div id="mf-err" class="bk-err" role="alert"></div><button class="bk-pri" id="mf-b">Verify</button></form>${bkTail(false)}</div></main>`;
+ const f=$('#mf-c');if(f&&!('ontouchstart' in window))f.focus()}
+async function mfaLogin(e){e.preventDefault();const er=$('#mf-err'),b=$('#mf-b'),code=$('#mf-c').value.replace(/\D/g,'');er.textContent='';
+ if(code.length!==6){er.textContent='Please enter the 6-digit code from your app.';return false}
+ b.disabled=true;b.textContent='Checking…';
+ try{await mfaProve(AUTH.mfa.fid,code);const nx=AUTH.mfa.next;AUTH.mfa=null;await nx()}
+ catch(x){er.textContent=mfaMsg(x);b.disabled=false;b.textContent='Verify'}
+ return false}
+async function mfaLoad(){V.mfa={st:'load'};render();try{const f=await mfaFactor();V.mfa={st:f?'on':'off',fid:f}}catch(e){V.mfa={st:'err',msg:e.message}}render()}
+async function mfaStart(){
+ try{const u=await gotrue('/user',{method:'GET',auth:true});for(const f of (u.factors||[]))if(f.status!=='verified'){try{await gotrue('/factors/'+f.id,{method:'DELETE',auth:true})}catch(e){}}
+  const j=await gotrue('/factors',{auth:true,body:{factor_type:'totp',friendly_name:'Manifest '+Math.random().toString(36).slice(2,8),issuer:'Manifest'}});
+  V.mfa={st:'setup',fid:j.id,qr:j.totp&&j.totp.qr_code,secret:j.totp&&j.totp.secret,uri:j.totp&&j.totp.uri}}
+ catch(e){toast(authMsg(e))}render()}
+async function mfaConfirm(e){e.preventDefault();const er=$('#mf-err'),b=$('#mf-b'),code=$('#mf-c').value.replace(/\D/g,'');er.textContent='';
+ if(code.length!==6){er.textContent='Please enter the 6-digit code from your app.';return false}
+ b.disabled=true;
+ try{await mfaProve(V.mfa.fid,code);V.mfa={st:'on',fid:V.mfa.fid};toast('Two-factor sign-in is on');render()}
+ catch(x){er.textContent=mfaMsg(x);b.disabled=false}
+ return false}
+async function mfaOff(e){e.preventDefault();const er=$('#mf-err'),b=$('#mf-b'),code=$('#mf-c').value.replace(/\D/g,'');er.textContent='';
+ if(code.length!==6){er.textContent='Please enter the 6-digit code from your app.';return false}
+ b.disabled=true;
+ try{await mfaProve(V.mfa.fid,code);await gotrue('/factors/'+V.mfa.fid,{method:'DELETE',auth:true});V.mfa={st:'off'};toast('Two-factor sign-in is off');render()}
+ catch(x){er.textContent=mfaMsg(x);b.disabled=false}
+ return false}
+function secMfa(){const m=V.mfa||{st:'load'};
+ const back='<button class="btn" onclick="V.sec=null;V.mfa=null;render()">Back</button>';
+ if(m.st==='load')return'<div class="card empty"><b>Loading…</b></div>';
+ if(m.st==='err')return`<div class="card"><h2>Two-factor sign-in</h2><p class="sm mute" style="margin:8px 0 12px">${esc(m.msg||'We could not load this. Please try again.')}</p>${back}</div>`;
+ if(m.st==='on')return`<form class="card" novalidate onsubmit="return mfaOff(event)"><h2 style="margin-bottom:4px">Two-factor sign-in</h2><p class="sm" style="background:var(--green-bg);color:var(--green-tx);padding:10px 12px;border-radius:10px;margin:8px 0 12px"><b>On.</b> When you log in, Manifest also asks for a code from your authenticator app.</p>
+  <p class="sm mute" style="margin-bottom:10px">To turn it off, enter the current 6-digit code from your app.</p><div class="field"><label for="mf-c">6-digit code</label><input id="mf-c" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div><div id="mf-err" class="sm" style="color:var(--red-tx);min-height:18px" role="alert"></div><div class="btnrow"><button class="btn bk red" id="mf-b">Turn off</button>${back}</div></form>`;
+ if(m.st==='setup')return`<form class="card" novalidate onsubmit="return mfaConfirm(event)"><h2 style="margin-bottom:4px">Set up two-factor sign-in</h2>
+  <p class="sm mute" style="margin-bottom:12px"><b>1.</b> Install an authenticator app (Google Authenticator, Microsoft Authenticator or Authy).<br><b>2.</b> Scan this code with it${/Mobi|Android|iPhone/.test(navigator.userAgent)?', or tap the button below if you are on this phone':''}.</p>
+  ${m.qr?`<div style="display:flex;justify-content:center;margin:8px 0"><img src="${esc(m.qr)}" alt="QR code" width="180" height="180" style="background:#fff;padding:8px;border-radius:10px"></div>`:''}
+  ${m.uri?`<p style="text-align:center;margin:6px 0 10px"><a class="btn" href="${esc(m.uri)}">Open in my authenticator app</a></p>`:''}
+  <p class="xs mute" style="margin-bottom:12px;overflow-wrap:anywhere">Or type this key in the app: <b>${esc(m.secret||'')}</b></p>
+  <p class="sm mute" style="margin-bottom:8px"><b>3.</b> Enter the 6-digit code the app shows.</p><div class="field"><label for="mf-c">6-digit code</label><input id="mf-c" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div><div id="mf-err" class="sm" style="color:var(--red-tx);min-height:18px" role="alert"></div><div class="btnrow"><button class="btn pri" id="mf-b">Turn on</button><button type="button" class="btn" onclick="mfaLoad()">Cancel</button></div></form>`;
+ return`<div class="card"><h2 style="margin-bottom:4px">Two-factor sign-in</h2><p class="sm mute" style="margin:8px 0 12px">Adds a second step when you log in: a 6-digit code from an authenticator app on your phone. Even if someone learns your password, they cannot get in.</p><p class="xs mute" style="margin-bottom:12px">Keep your phone safe. If you lose it, contact support@manifestlogistics.app and we will help you back in.</p><div class="btnrow"><button class="btn pri" onclick="mfaStart()">Set up</button>${back}</div></div>`}
 async function signin(e){e.preventDefault();const er=$('#si-err'),btn=$('#si-btn');er.textContent='';try{localStorage.setItem('manifest_remember',$('#si-keep')&&!$('#si-keep').checked?'0':'1')}catch(x){}
  let email=$('#si-email').value.trim();const pw=$('#si-pw').value;
  if(!email||!pw){er.textContent='Please enter your username and password.';return false}
@@ -2012,7 +2068,7 @@ async function signin(e){e.preventDefault();const er=$('#si-err'),btn=$('#si-btn
  try{
   if(!email.includes('@')){let em=null;try{em=await api('rpc/login_email',{method:'POST',body:{u:email}})}catch(x){er.textContent=x.net?'We could not reach Manifest. Please check your internet and try again.':'Logging in with a username is not switched on yet. Please use your email for now.';btn.disabled=false;btn.textContent='Log in';return false}
    if(!em){er.textContent='That username or password is not right. You can also log in with your email.';btn.disabled=false;btn.textContent='Log in';return false}email=em}
-const j=await gotrue('/token?grant_type=password',{body:{email,password:pw}});setSess(j);window._freshLogin=1;await loadCloud();enter()}
+const j=await gotrue('/token?grant_type=password',{body:{email,password:pw}});setSess(j);window._freshLogin=1;if(await mfaCheck(async()=>{await loadCloud();enter()}))return false;await loadCloud();enter()}
  catch(err){er.textContent=authMsg(err);btn.disabled=false;btn.textContent='Log in';if(SESS&&!S){SESS=null;sessSave()}}
  return false}
 async function signup(e){e.preventDefault();
@@ -2087,7 +2143,7 @@ function planInterest(k){closeModal();ticket('Plan interest: '+PLANS[k].name,'Bi
  {const qq=new URLSearchParams(location.search);if(qq.get('start')==='1'||qq.get('invite'))SESS=null} /* Start now always opens sign-up, never an old dashboard */
  if(!SESS){AUTH.mode=/[?&]mode=signin/.test(location.search)?'signin':'signup';AUTH.step=0;const iv=new URLSearchParams(location.search).get('invite');if(iv&&/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(iv)){AUTH.w=Object.assign(AUTH.w||{},{email:iv.toLowerCase()})}showWelcome();return}
  showLoading();
- try{if(SESS.expires_at-60<Date.now()/1000)await refreshSess();await loadCloud();enter();checkoutReturn()}
+ try{if(SESS.expires_at-60<Date.now()/1000)await refreshSess();if(await mfaCheck(async()=>{await loadCloud();enter();checkoutReturn()}))return;await loadCloud();enter();checkoutReturn()}
  catch(e){if(e.net){showWelcome('We could not reach Manifest. Please check your internet, then reload this page.')}else{SESS=null;sessSave();AUTH.mode='signin';showWelcome()}}
 })();
 
