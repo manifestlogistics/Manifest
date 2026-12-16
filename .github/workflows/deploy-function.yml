@@ -1,20 +1,34 @@
-name: Deploy payment function
-# Manual: GitHub -> Actions -> "Deploy payment function" -> Run workflow.
+name: Deploy Supabase function
+# Manual: GitHub -> Actions -> "Deploy Supabase function" -> Run workflow -> pick the function.
 # Needs one repo secret: SUPABASE_ACCESS_TOKEN (Supabase -> Account -> Access Tokens).
+# Every Manifest function checks the login inside its own code, so "Verify JWT" is off for all of them.
 on:
   workflow_dispatch:
+    inputs:
+      fn:
+        description: Which function to deploy
+        type: choice
+        default: extract-doc
+        options: [extract-doc, save-smtp, whatsapp-webhook, polar-webhook, all]
 permissions:
   contents: read
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
           version: latest
-      - name: Deploy polar-webhook (login check off, Polar signs its own calls)
-        run: supabase functions deploy polar-webhook --project-ref ohrixskulpuqifnbbaxl --no-verify-jwt
+      - name: Deploy
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          FN: ${{ inputs.fn }}
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then echo "The secret SUPABASE_ACCESS_TOKEN is missing. Add it under Settings, Secrets and variables, Actions."; exit 1; fi
+          list="$FN"; [ "$FN" = "all" ] && list="extract-doc save-smtp whatsapp-webhook polar-webhook"
+          for f in $list; do
+            echo "Deploying $f"
+            supabase functions deploy "$f" --project-ref ohrixskulpuqifnbbaxl --no-verify-jwt --use-api
+          done
