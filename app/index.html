@@ -1583,7 +1583,7 @@ function applyPlan(k){const P=PLANS[k];S.settings.plan=k;
  if(!P.domain&&S.settings.sender==='domain')S.settings.sender='shared';if(!['pro','enterprise'].includes(k))S.integ={};}
 function pickPlan(k){if(blocked())return;if(k==='enterprise'){contactSales();return}
  if(k==='starter'){if(S.settings.launchEnd){goStarter();return}toast(S.settings.trialEnds?'You go back to Starter when your trial ends.':'To move to Starter, cancel your subscription above.');return}
- if(Date.now()<LAUNCH_BILL&&!S.settings.polar){launchAsk(k);return}
+ if(Date.now()<LAUNCH_BILL&&!S.settings.polar){toast('Opening checkout…');payGo(k);return}
  if(!S.settings.trialUsed){trialAsk(k);return}
  subAsk(k)}
 function subAsk(k){const P=PLANS[k];closeModal();openModal(`<h2>Subscribe to ${esc(P.name)}</h2><p class="mute" style="margin:8px 0 14px">$${P.amt} USD a month, billed monthly. Polar's secure checkout page shows the price in your own currency. You can cancel any time. Your plan switches on as soon as the payment goes through.</p><div id="sb-err" class="sm" style="color:var(--red-tx);min-height:18px" role="alert"></div><div style="display:flex;gap:8px"><button class="btn" style="flex:1" onclick="closeModal()">Not now</button><button class="btn pri" style="flex:1" id="sb-b" onclick="payGo('${k}')">Continue to payment</button></div>`)}

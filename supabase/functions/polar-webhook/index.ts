@@ -87,7 +87,7 @@ export function makeHandler(env, fetchImpl = fetch) {
     const days = Math.ceil((billAt - Date.now()) / 86400000);
     const trial = days >= 1 && days <= 1000 ? { trial_interval: 'day', trial_interval_count: days } : {};
     const r = await polar('/checkouts/', {
-      products: [productId], external_customer_id: u.id, customer_email: u.email, metadata: { user_id: u.id, plan: b.plan }, ...trial,
+      products: [productId], external_customer_id: u.id, customer_email: u.email, metadata: { user_id: u.id, plan: b.plan }, ...trial, ...(env.POLAR_LAUNCH_DISCOUNT_ID ? { discount_id: env.POLAR_LAUNCH_DISCOUNT_ID } : {}),
       success_url: `${SITE}/app/?checkout_id={CHECKOUT_ID}`, return_url: `${SITE}/app/`, ...(ip ? { customer_ip_address: ip } : {}),
     });
     const j = await r.json().catch(() => ({}));
