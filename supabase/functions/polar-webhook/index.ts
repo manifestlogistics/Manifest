@@ -82,8 +82,12 @@ export function makeHandler(env, fetchImpl = fetch) {
     const mine = await db(`billing?select=polar_customer_id,polar_status,paid&owner=eq.${u.id}`).catch(() => []);
     if (mine && mine[0] && mine[0].paid && mine[0].polar_customer_id) return json(req, { error: 'You already have a subscription. Use Manage subscription to change plan.' }, 409);
     const ip = (req.headers.get('cf-connecting-ip') || (req.headers.get('x-forwarded-for') || '').split(',')[0] || '').trim();
+    // Launch offer: until 1 Jan the card is taken now and the first charge happens on 1 Jan (a free trial that ends then).
+    const billAt = Date.parse(env.BILL_START || '2027-01-01T00:00:00+05:00');
+    const days = Math.ceil((billAt - Date.now()) / 86400000);
+    const trial = days >= 1 && days <= 1000 ? { trial_interval: 'day', trial_interval_count: days } : {};
     const r = await polar('/checkouts/', {
-      products: [productId], external_customer_id: u.id, customer_email: u.email, metadata: { user_id: u.id, plan: b.plan },
+      products: [productId], external_customer_id: u.id, customer_email: u.email, metadata: { user_id: u.id, plan: b.plan }, ...trial,
       success_url: `${SITE}/app/?checkout_id={CHECKOUT_ID}`, return_url: `${SITE}/app/`, ...(ip ? { customer_ip_address: ip } : {}),
     });
     const j = await r.json().catch(() => ({}));
