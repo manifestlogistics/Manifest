@@ -33,31 +33,3 @@ begin
 end $$;
 revoke all on function public.choose_starter() from public, anon;
 grant execute on function public.choose_starter() to authenticated;
-
--- ===== Early Access: every account gets Pro free until 1 Jan, and the founders get an email =====
-create or replace function public.grant_launch_trial() returns trigger
-language plpgsql security definer set search_path = public as $$
-begin
-  if now() < timestamptz '2027-01-01 00:00:00+05' then
-    insert into public.billing (owner, plan, trial_ends, trial_used, paid, launch)
-    values (new.id, 'pro', timestamptz '2027-01-06 00:00:00+05', true, false, true)
-    on conflict (owner) do nothing;
-  end if;
-  return new;
-end $$;
-drop trigger if exists launch_trial on auth.users;
-create trigger launch_trial after insert on auth.users
-for each row execute function public.grant_launch_trial();
-
-insert into public.billing (owner, plan, trial_ends, trial_used, paid, launch)
-select u.id, 'pro', timestamptz '2027-01-06 00:00:00+05', true, false, true
-from auth.users u where not exists (select 1 from public.billing b where b.owner = u.id);
-update public.billing set plan = 'pro', trial_ends = timestamptz '2027-01-06 00:00:00+05', trial_used = true, launch = true, updated_at = now()
-where paid = false and now() < timestamptz '2027-01-01 00:00:00+05';
-
-create table if not exists public.founder_invites (
-  id bigserial primary key, email text not null, name text, sent_at timestamptz, created_at timestamptz not null default now());
-create unique index if not exists founder_invites_email_idx on public.founder_invites (lower(email));
-alter table public.founder_invites enable row level security;
-insert into public.founder_invites (email) values ('janibrahimpk@gmail.com'), ('Abdulrahman@warehousefn.com'), ('M.awali@portex.net')
-on conflict do nothing;
