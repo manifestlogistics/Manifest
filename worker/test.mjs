@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classify, cleanReply, tagFrom, buildCheckin, isSilent, replyTo, silenceHours, isAuto, isBounce } from './lib.mjs';
-import { main, processDeletions, deletionEmail, processInvites, inviteEmail, processLaunch, launchEmail } from './run.mjs';
+import { main, processDeletions, deletionEmail, processInvites, inviteEmail, processLaunch, launchEmail, processFounders, founderEmail } from './run.mjs';
 import { effPlan, capOf, LIMITS } from './lib.mjs';
 
 test('classify reads simple replies', () => {
@@ -725,4 +725,19 @@ test('a wrong server is skipped, the right one is remembered, and a refused logi
   db = fakeDb(ownWorld({ verified: false, verify_req: ago(1) }));
   await main(ENVO, { db, now: NOW, inbox: noInbox, mailer: { send: async () => {} }, aiRead: null, smtp: bad, mx: async () => [], log: () => {} });
   assert.equal(t2.length, 1); assert.match(db.T.smtp_creds[0].verify_msg, /refused the login/);
+});
+
+test('founder invitations wait, send once each, reply to Hiba, and keep going after a failure', async () => {
+  const T = Date.parse('2026-12-18T00:00:00Z'), patched = [], sent = [];
+  const rows = [{ id: 1, email: 'a@x.com', name: null }, { id: 2, email: 'bad@x.com', name: 'Bad' }, { id: 3, email: 'c@x.com', name: 'Cee' }];
+  const db = { get: async () => rows, patch: async (p) => { patched.push(p); } };
+  const sendMail = async m => { if (m.to === 'bad@x.com') throw new Error('smtp'); sent.push(m); };
+  let r = await processFounders({ db, sendMail, gmail: 'g@x.com', site: 'https://s.app', now: T - 1, sendAt: T, log: () => {} });
+  assert.deepEqual([r.sent, r.waiting, sent.length], [0, true, 0]);
+  r = await processFounders({ db, sendMail, gmail: 'g@x.com', site: 'https://s.app', now: T, sendAt: T, log: () => {} });
+  assert.deepEqual([r.sent, r.errors], [2, 1]);
+  assert.deepEqual(patched, ['founder_invites?id=eq.1', 'founder_invites?id=eq.3']);
+  assert.equal(sent[0].replyTo, 'hiba@manifestlogistics.app');
+  assert.match(sent[1].text, /^Hi Cee,/); assert.match(sent[0].text, /^Hi,/);
+  assert.match(founderEmail({ site: 's', name: '' }).html, /Create your account/);
 });

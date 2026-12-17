@@ -112,6 +112,30 @@ export async function processLaunch({ db, sendMail, gmail, site, now, launchAt, 
   }
   return out;
 }
+
+/** One-off invitation to the founding members listed in founder_invites. Each person gets it once. */
+export function founderEmail({ site, name }) {
+  const url = `${site}/app/?start=1&src=founder`, hi = name ? `Hi ${name},` : 'Hi,';
+  const text = `${hi}\n\nManifest is open, and you are one of the first people I wanted to tell.\n\nManifest emails and WhatsApps your transporters for shipment updates, reads their replies, and alerts you the moment something is late or nobody answers.\n\nEarly access is free for you right now: every Growth and Pro feature, no card needed, until 1 January 2027. As a founding member you also get 50% off your first 2 months after that. I will send you the code before then.\n\nCreate your account here, with this same email address: ${url}\n\nIf anything is unclear or breaks, reply to this email and I will fix it quickly.\n\nThank you for believing in this early.\nHiba\nManifest`;
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.55;color:#0F172A;max-width:520px"><p>${hi}</p><p><b>Manifest is open, and you are one of the first people I wanted to tell.</b></p><p>Manifest emails and WhatsApps your transporters for shipment updates, reads their replies, and alerts you the moment something is late or nobody answers.</p><p>Early access is <b>free for you right now</b>: every Growth and Pro feature, no card needed, until 1 January 2027. As a founding member you also get <b>50% off your first 2 months</b> after that. I will send you the code before then.</p><p><a href="${url}" style="display:inline-block;background:#000;color:#fff;text-decoration:none;padding:12px 24px;border-radius:999px;font-weight:600">Create your account</a></p><p>Please sign up with this same email address. If anything is unclear or breaks, reply to this email and I will fix it quickly.</p><p>Thank you for believing in this early.<br>Hiba<br>Manifest</p></div>`;
+  return { subject: 'Manifest is open: your free early access', text, html };
+}
+export async function processFounders({ db, sendMail, gmail, site, now, sendAt, batch = 20, log = console.log }) {
+  const out = { sent: 0, errors: 0, waiting: false };
+  if (!(now >= sendAt)) { out.waiting = true; return out; }
+  let rows = [];
+  try { rows = await db.get(`founder_invites?select=id,email,name&sent_at=is.null&order=id.asc&limit=${batch}`); } catch (e) { return out; }
+  if (!Array.isArray(rows)) return out;
+  for (const r of rows) {
+    try {
+      const m = founderEmail({ site, name: r.name });
+      await sendMail({ from: { name: 'Hiba from Manifest', address: gmail }, to: r.email, replyTo: 'hiba@manifestlogistics.app', subject: m.subject, text: m.text, html: m.html });
+      await db.patch(`founder_invites?id=eq.${r.id}`, { sent_at: new Date(now).toISOString() });
+      out.sent++;
+    } catch (e) { out.errors++; log('founder email failed:', e.message); }
+  }
+  return out;
+}
 const inList = ids => '(' + ids.join(',') + ')';
 
 function niceSmtpError(e) {
@@ -299,6 +323,8 @@ export async function main(env, deps) {
   /* 0b. team invitations */
   try { const t = await processInvites({ db, sendMail, gmail, site, log }); stat.errors += t.errors; } catch (e) { /* never block the rest */ }
   try { const l = await processLaunch({ db, sendMail, gmail, site, now, launchAt: Date.parse(env.LAUNCH_AT || '2026-12-31T19:00:00Z'), log }); stat.errors += l.errors; if (l.sent) log('launch emails sent:', l.sent); } catch (e) { /* never block the rest */ }
+
+  try { const f = await processFounders({ db, sendMail, gmail, site, now, sendAt: Date.parse(env.FOUNDERS_AT || '2026-12-01T00:00:00Z'), log }); stat.errors += f.errors; if (f.sent) log('founder emails sent:', f.sent); } catch (e) { /* never block the rest */ }
 
   /* 0c. check the email connections customers just saved (Settings > Messaging > My own email address) */
   try {
