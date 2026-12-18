@@ -457,7 +457,7 @@ input[type=date]:focus{border-color:var(--accent);outline:0;box-shadow:0 0 0 3px
 .bk-two{display:grid;gap:0 12px}@media(min-width:560px){.bk-two{grid-template-columns:1fr 1fr}}
 .bk-plans{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;margin-bottom:18px;padding-bottom:8px;scrollbar-width:thin;-webkit-overflow-scrolling:touch}.bk-plans .bk-plan{flex:0 0 min(80%,17rem);width:auto;scroll-snap-align:center}
 .bk-plan{cursor:default;display:flex;flex-direction:column;gap:6px;padding:16px}
-.bk-plan.free{cursor:pointer}.bk-plan .pr{font-size:26px;font-weight:700;letter-spacing:-.02em}.bk-plan .pr small{font-size:13px;color:#A1A1AA;font-weight:500}
+.bk-plan.pk{cursor:pointer}.bk-plan .pr{font-size:26px;font-weight:700;letter-spacing:-.02em}.bk-plan .pr small{font-size:13px;color:#A1A1AA;font-weight:500}
 .bk-plan ul{margin:4px 0 0;padding-left:18px;color:#D4D4D8;font-size:13px;display:grid;gap:3px}
 .bk-tag{display:inline-block;font-size:11px;font-weight:700;border-radius:999px;padding:2px 9px;background:#fff;color:#000;align-self:flex-start}.bk-tag.soon{background:#262626;color:#A1A1AA}
 
@@ -884,12 +884,19 @@ function bkSaveBiz(e){e.preventDefault();
  AUTH.w={...AUTH.w,biz,iso,tz,cur,type,alerts:list.join(', '),dial,wa:$('#b-wa').value};
  save();bkGo(3);return false}
 function bkPlan(){
- return`<div class="bk-card">${bkSteps(3)}<h1>Choose a plan</h1><p class="bk-sub">Start free. You can try Growth or Pro free for 3 days from Settings after setup. Swipe to compare.</p>
- <div class="bk-plans">${['starter','growth','pro'].map(k=>{const p=PLANS[k],free=k==='starter';return`<div class="bk-plan ${free?'free on':''}">${free?'<span class="bk-tag">Selected</span>':k==='growth'?'<span class="bk-tag soon">Most popular</span>':'<span class="bk-tag soon">3-day free trial</span>'}<b>${p.name}</b><div class="pr">${p.price}<small>${free?'/ forever':'/ mo'}</small></div><span style="color:#A1A1AA;font-size:13px">${p.who}</span><ul>${p.feat.map(x=>`<li>${x}</li>`).join('')}</ul></div>`}).join('')}</div>
+ const pick=AUTH.pick||'starter',early=Date.now()<LAUNCH_BILL;
+ return`<div class="bk-card">${bkSteps(3)}<h1>Choose a plan</h1><p class="bk-sub">${early?'Growth and Pro are free until 1 Jan 2027. Tap a plan to choose it. Starter stays free forever.':'Tap a plan to choose it. You can change it any time in Settings.'}</p>
+ <div class="bk-plans">${['starter','growth','pro'].map(k=>{const p=PLANS[k],free=k==='starter',on=k===pick;return`<div class="bk-plan pk ${on?'on':''}" data-k="${k}" role="button" tabindex="0" aria-pressed="${on}" onclick="bkPick('${k}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();bkPick('${k}')}">${k==='growth'?'<span class="bk-tag soon">Most popular</span>':early&&!free?'<span class="bk-tag soon">100% off · Early Access</span>':'<span class="bk-tag soon">&nbsp;</span>'}<b>${p.name}</b><div class="pr">${early&&!free?`<s style="color:#71717A;font-size:15px;font-weight:500">${p.price}</s> $0`:p.price}<small>${free?'/ forever':early?' until 1 Jan':'/ mo'}</small></div><span style="color:#A1A1AA;font-size:13px">${p.who}</span><ul>${p.feat.map(x=>`<li>${x}</li>`).join('')}</ul></div>`}).join('')}</div>
  <div id="p-err" class="bk-err" role="alert"></div>
- <button class="bk-pri" id="p-btn" onclick="bkFinish()">Complete Setup</button><button type="button" class="bk-ghost" onclick="bkGo(2)">Back</button></div>${bkTail(false)}`}
-async function bkFinish(){const b=$('#p-btn');b.disabled=true;b.textContent='Setting things up…';
- try{S.settings.setup=true;save();await flush();AUTH.step=0;AUTH.w=null;enter()}catch(e){S.settings.setup=false;b.disabled=false;b.textContent='Complete Setup';$('#p-err').textContent='We could not save. Please try again.'}}
+ <button class="bk-pri" id="p-btn" onclick="bkFinish()">${bkBtn(pick)}</button><button type="button" class="bk-ghost" onclick="bkGo(2)">Back</button></div>${bkTail(false)}`}
+function bkBtn(k){return k==='starter'?'Complete Setup with Starter':'Continue to checkout with '+PLANS[k].name}
+function bkPick(k){AUTH.pick=k;document.querySelectorAll('.bk-plan.pk').forEach(el=>{const on=el.dataset.k===k;el.classList.toggle('on',on);el.setAttribute('aria-pressed',on)});const b=$('#p-btn');if(b)b.textContent=bkBtn(k)}
+async function bkFinish(){const b=$('#p-btn'),k=AUTH.pick||'starter';b.disabled=true;b.textContent='Setting things up…';
+ try{S.settings.setup=true;save();await flush()}catch(e){S.settings.setup=false;b.disabled=false;b.textContent=bkBtn(k);$('#p-err').textContent='We could not save. Please try again.';return}
+ if(k!=='starter'){b.textContent='Opening checkout…';
+  try{const j=await fnCall('checkout',{plan:k});if(!j.url)throw new Error('Something went wrong. Please try again.');location.href=j.url;return}
+  catch(e){toast(e.message+' You can pick your plan later in Settings.')}}
+ AUTH.step=0;AUTH.w=null;AUTH.pick=null;enter()}
 function bkGo(n){AUTH.step=n;showWelcome();window.scrollTo(0,0)}
 async function oauth(p){let ok=false;
  try{const r=await fetch(SB_URL+'/auth/v1/settings',{headers:{apikey:SB_KEY}});const j=await r.json();ok=!!(j&&j.external&&j.external[p])}catch(e){toast('We could not reach Manifest. Please check your internet and try again.');return}
