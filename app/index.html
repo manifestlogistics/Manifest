@@ -879,7 +879,7 @@ function bkSaveBiz(e){e.preventDefault();
  const iso=$('#b-ctry').value,tz=$('#b-tz').value,cur=(S&&S.settings&&S.settings.cur)||guessLocale().cur,type=$('#b-type .on').dataset.k,dial=$('#b-dial').value;
  const dc=(CTRY.find(x=>x[1]===dial)||[])[5]||'';
  let t=TZS.find(x=>x[1]===tz);if(!t){const c=CTRY.find(x=>x[3]===tz)||TZX.find(x=>x[0]===tz);t=[(c&&(c[4]||c[1]))||tz,tz,(c&&(c[4]||c[1]))||tz];TZS.push(t)}
- Object.assign(S.settings,{biz,country:iso,tz:t[0],cur,mode:type==='local'?'local':'import',shipTypes:type,alertEmails:list,wa:wa?'+'+dc+wa:''});
+ Object.assign(S.settings,{biz,country:iso,tz:t[0],tzId:tz,cur,mode:type==='local'?'local':'import',shipTypes:type,alertEmails:list,wa:wa?'+'+dc+wa:''});
  if(wa&&!S.user.phone)S.user.phone='+'+dc+wa;
  AUTH.w={...AUTH.w,biz,iso,tz,cur,type,alerts:list.join(', '),dial,wa:$('#b-wa').value};
  save();bkGo(3);return false}
@@ -933,7 +933,7 @@ function ask(title,msg,label,cb){_cb=cb;openModal(`<h2>${esc(title)}</h2><p clas
 function viewKey(){return 'mf_view_'+(SESS&&SESS.user&&SESS.user.id||'')}
 function viewSave(){try{localStorage.setItem(viewKey(),JSON.stringify({tab:V.tab,open:V.open,dtab:V.dtab,set:V.set,hist:V.hist,filter:V.filter}))}catch(e){}}
 function viewRestore(){try{const v=JSON.parse(localStorage.getItem(viewKey())||'null');if(!v)return;const ok=TABS.some(t=>t[0]===v.tab)||['shipments','history','settings','trash'].includes(v.tab);if(!ok)return;V.tab=v.tab;if(v.set)V.set=v.set;if(v.hist)V.hist=v.hist;if(v.filter)V.filter=v.filter;if(v.open&&S.shipments.some(x=>x.id===v.open)){V.open=v.open;V.dtab=v.dtab||'overview'}}catch(e){}}
-function enter(){if(/[?&](start|invite)=/.test(location.search)){try{history.replaceState(null,'',location.pathname)}catch(x){}}ensure();if(S.invites&&S.invites.length&&!S.ws&&!enter.skipInv){showInviteGate();return}const st=S.settings;if(st.setup===false){AUTH.step=AUTH.step>=2?AUTH.step:2;showWelcome();return}$('#welcome').classList.remove('bk');if(st.cancelAt&&st.cancelAt<=Date.now()){applyPlan('starter');st.renews=null;st.cancelAt=null;save()}$('#welcome').classList.add('hide');$('#app').classList.remove('hide');applyTheme();purgeTrash();if(!enter.done){enter.done=1;viewRestore()}render()}
+function enter(){if(/[?&](start|invite)=/.test(location.search)){try{history.replaceState(null,'',location.pathname)}catch(x){}}ensure();if(S.invites&&S.invites.length&&!S.ws&&!enter.skipInv){showInviteGate();return}const st=S.settings;if(st.setup===false){AUTH.step=AUTH.step>=2?AUTH.step:2;showWelcome();return}$('#welcome').classList.remove('bk');if(st.cancelAt&&st.cancelAt<=Date.now()){applyPlan('starter');st.renews=null;st.cancelAt=null;save()}if(!st.tzId){try{st.tzId=tzO()[1];save()}catch(x){}}$('#welcome').classList.add('hide');$('#app').classList.remove('hide');applyTheme();purgeTrash();if(!enter.done){enter.done=1;viewRestore()}render()}
 function purgeTrash(){const c=Date.now()-30*DAY;S.shipments=S.shipments.filter(s=>!(s.deletedAt&&s.deletedAt<c));save()}
 
 /* ============ theme ============ */
