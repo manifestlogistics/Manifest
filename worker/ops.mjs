@@ -46,3 +46,10 @@ export function briefingText({ biz, active, attention, demurrageList, delivered,
   lines.push('', `Open Manifest: ${site}/app/`, '', 'You are getting this daily briefing from Manifest. You can turn it off in Settings, then Messages.');
   return lines.join('\n');
 }
+
+/** Is it inside the owner's sending hours (local time)? from/to are whole hours 0-23, to is exclusive; from > to wraps past midnight. */
+export function inSendWindow(ms, tz, from = 8, to = 20) {
+  const f = Number.isInteger(from) ? from : 8, t = Number.isInteger(to) ? to : 20, h = localParts(ms, tz).hour;
+  if (f === t) return true;
+  return f < t ? h >= f && h < t : h >= f || h < t;
+}

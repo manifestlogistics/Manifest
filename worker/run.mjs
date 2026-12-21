@@ -2,7 +2,7 @@
 // 1) read replies  2) flag silence  3) send due check-ins  4) forward support messages
 import { makeAI, pickStatus } from './ai.mjs';
 import { WA_BUTTONS, normPhone } from './wa.mjs';
-import { demurrage, zonedStart, localParts, briefingText } from './ops.mjs';
+import { demurrage, zonedStart, localParts, briefingText, inSendWindow } from './ops.mjs';
 import { LCODE } from './i18n.mjs';
 import { decrypt } from './secret.mjs';
 import { candidates, isLoginError } from './smtpauto.mjs';
@@ -158,8 +158,9 @@ export async function main(env, deps) {
   const ownerEmail = async id => { if (!(id in emails)) { try { emails[id] = ((await db.user(id)) || {}).email || ''; } catch (e) { emails[id] = ''; } } return emails[id]; };
   const extra = {};
   const tzc = {};
-  const tzOf = id => tzc[id] || 'UTC';
-  const loadTz = async id => { if (id in tzc) return; try { const p = (await db.get(`profiles?select=settings&id=eq.${id}`)) || []; const st = (p[0] && p[0].settings && p[0].settings.settings) || {}; tzc[id] = st.tzId || 'UTC'; } catch (e) { tzc[id] = 'UTC'; } };
+  const tzOf = id => tzc[id] || 'UTC'; const winc = {};
+  const loadTz = async id => { if (id in tzc) return; try { const p = (await db.get(`profiles?select=settings&id=eq.${id}`)) || []; const st = (p[0] && p[0].settings && p[0].settings.settings) || {}; tzc[id] = st.tzId || 'UTC'; winc[id] = [st.sendFrom, st.sendTo]; } catch (e) { tzc[id] = 'UTC'; } };
+  const sendOk = id => { const w = winc[id] || []; return inSendWindow(now, tzOf(id), w[0], w[1]); }; // messages to transporters only go out in the owner's sending hours
   const alertTo = async id => {
     const list = [await ownerEmail(id)];
     try { if (!(id in extra)) { const p = (await db.get(`profiles?select=settings&id=eq.${id}`)) || []; const st = p[0] && p[0].settings && p[0].settings.settings; extra[id] = Array.isArray(st && st.alertEmails) ? st.alertEmails : []; } list.push(...extra[id]); } catch (e) { /* the account email still gets it */ }
@@ -464,12 +465,12 @@ export async function main(env, deps) {
         if (s.last_reply && new Date(s.last_reply).getTime() >= asked) continue; // they answered
         const p = prs.find(x => x.id === s.owner) || {}, st = (p.settings && p.settings.settings) || {};
         const fu = Math.min(168, Math.max(2, Number(st.followH) || 12)), ur = Math.min(336, Math.max(fu + 1, Number(st.unrespH) || 36));
-        const el = now - asked, data = s.data || {};
+        const el = now - asked, data = s.data || {}; await loadTz(s.owner); const okNow = sendOk(s.owner);
         const t = s.transporter_id ? await dir(s) : null; const name = (t && t.name) || 'the transporter';
         // never send the reminder twice for the same check-in, even if the flag could not be saved (schema20 not run yet)
         let already = data.followUp === s.last_checkin;
         if (!already) { try { already = ((await db.get(`messages?select=body,created_at&shipment_id=eq.${s.id}&kind=eq.sent&order=created_at.desc&limit=5`)) || []).some(m => /^Sent a polite follow-up/.test(m.body || '') && Date.parse(m.created_at) >= asked - 1000); } catch (e) { already = true; } }
-        if (el >= fu * HR && !already) {
+        if (el >= fu * HR && !already && okNow) {
           let sentFu = false;
           if (t && validEmail(t.email) && room > 0) {
             const gate = await spend(s.owner, 'email');
@@ -502,6 +503,7 @@ export async function main(env, deps) {
       for (const s of due) {
         try {
           const t = trs.find(x => x.id === s.transporter_id), p = prs.find(x => x.id === s.owner) || {};
+          await loadTz(s.owner); if (!sendOk(s.owner)) continue; // outside the owner's sending hours: it stays due and goes out when the window opens
           const canMail = !!(t && validEmail(t.email));
           let to = '';
           if ((s.channel || (s.data || {}).channel) === 'both' && deps.wa && t) {

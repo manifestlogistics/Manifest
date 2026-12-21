@@ -741,3 +741,26 @@ test('founder invitations wait, send once each, reply to Hiba, and keep going af
   assert.match(sent[1].text, /^Hi Cee,/); assert.match(sent[0].text, /^Hi,/);
   assert.match(founderEmail({ site: 's', name: '' }).html, /Create your account/);
 });
+
+import { inSendWindow } from './ops.mjs';
+test('sending hours: inside, outside, wrapping past midnight, and local time zones', () => {
+  const t = h => Date.parse(`2026-11-12T${String(h).padStart(2, '0')}:30:00Z`);
+  assert.equal(inSendWindow(t(12), 'UTC'), true);
+  assert.equal(inSendWindow(t(5), 'UTC'), false);
+  assert.equal(inSendWindow(t(20), 'UTC'), false); // 20:00 is the end
+  assert.equal(inSendWindow(t(7), 'UTC', 8, 20), false);
+  assert.equal(inSendWindow(t(23), 'UTC', 22, 6), true); // wraps past midnight
+  assert.equal(inSendWindow(t(3), 'UTC', 8, 8), true); // same hour both ends means no limit
+  assert.equal(inSendWindow(t(0), 'Asia/Karachi'), false); // 00:30Z is 05:30 in Pakistan
+});
+test('a check-in that is due at night waits for the sending window instead of going out', async () => {
+  const night = Date.parse('2026-11-12T00:30:00Z'); // 05:30 in Pakistan
+  const w = world(); w.profiles[0].settings.settings.tzId = 'Asia/Karachi'; w.shipments.forEach(x => { x.next_checkin = new Date(night - 3600e3).toISOString(); x.last_checkin = new Date(night - 40 * 3600e3).toISOString(); });
+  const db = fakeDb(w), mails = [];
+  await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db, now: night, inbox: null, mailer: { send: async m => mails.push(m) }, log: () => {} });
+  assert.deepEqual(mails.filter(m => /ali@transport/.test(m.to || '')).map(m => m.subject), [], 'nothing goes to transporters at 5:30 am');
+  const day = NOW; // 17:00 in Pakistan; the shipments are due relative to NOW
+  const w2 = world(); w2.profiles[0].settings.settings.tzId = 'Asia/Karachi';
+  const mails2 = []; await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db: fakeDb(w2), now: day, inbox: null, mailer: { send: async m => mails2.push(m) }, log: () => {} });
+  assert.ok(mails2.some(m => /ali@transport/.test(m.to || '')), 'they go out inside the window');
+});
