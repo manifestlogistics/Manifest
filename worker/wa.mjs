@@ -58,6 +58,11 @@ export function makeWA({ token, phoneId, wabaId, fetch: f = globalThis.fetch }) 
       const r = await call(`${phoneId}/messages`, { method: 'POST', body: { messaging_product: 'whatsapp', to, type: 'text', text: { body: String(body).slice(0, 1000) } } });
       return (r && r.messages && r.messages[0] && r.messages[0].id) || '';
     },
+    /** Up to three tap-to-answer buttons inside the 24-hour window (no template needed). Button ids come back through the webhook like template buttons. */
+    async sendButtons({ to, body, buttons }) {
+      const r = await call(`${phoneId}/messages`, { method: 'POST', body: { messaging_product: 'whatsapp', to, type: 'interactive', interactive: { type: 'button', body: { text: String(body).slice(0, 1000) }, action: { buttons: buttons.slice(0, 3).map(([id, title]) => ({ type: 'reply', reply: { id: String(id).slice(0, 256), title: String(title).slice(0, 20) } })) } } } });
+      return (r && r.messages && r.messages[0] && r.messages[0].id) || '';
+    },
     /** The 8:00 morning briefing (a template with four numbers). */
     async sendBriefing({ to, vars }) {
       const p = vars.map(v => ({ type: 'text', text: String(v) }));

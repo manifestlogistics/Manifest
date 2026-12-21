@@ -507,7 +507,7 @@ test('silence: one polite follow-up, then the carrier is flagged unresponsive', 
   const db = fakeDb(w), mails = [], flags = [];
   db.rpc = async (n, a) => { if (n === 'ship_flag') flags.push(a); return {}; };
   await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db, now: NOW, inbox: null, mailer: { send: async m => mails.push(m) }, log: () => {} });
-  assert.ok(mails.some(m => m.to === 'ali@transport.com' && /^Reminder:/.test(m.subject)));
+  assert.ok(mails.some(m => m.to === 'ali@transport.com' && /^(Reminder|Still waiting|Quick check): /.test(m.subject)));
   assert.ok(flags.some(f => f.sid === 's1' && f.patch.followUp));
   assert.ok(!flags.some(f => f.patch.unresponsive && f.patch.unresponsive.since));
   assert.ok(!mails.some(m => m.to === 'owner@shop.com' && /not responding/.test(m.subject)));
@@ -597,7 +597,7 @@ test('the follow-up reminder is sent once, even when the flag cannot be saved', 
   const w = world(false); w.shipments[0].last_checkin = ago(14);
   const db = fakeDb(w), mails = []; db.rpc = async () => { throw new Error('function not found'); };
   for (let i = 0; i < 3; i++) await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'a@x.com' }, { db, now: NOW + i * 300e3, mailer: { send: async m => mails.push(m) }, log: () => {} });
-  assert.equal(mails.filter(m => /^Reminder:/.test(m.subject) && m.to === 'ali@transport.com').length, 1);
+  assert.equal(mails.filter(m => /^(Reminder|Still waiting|Quick check): /.test(m.subject) && m.to === 'ali@transport.com').length, 1);
 });
 
 /* ---- send from the customer's own email address ---- */
@@ -768,7 +768,7 @@ test('a check-in that is due at night waits for the sending window instead of go
 test('a time chosen on the shipment: it goes out in that hour only, whatever the general hours are', async () => {
   const mk = () => { const w = world(); w.profiles[0].settings.settings.tzId = 'Asia/Karachi'; w.shipments.forEach(x => { x.data = { ...(x.data || {}), sendAt: 10 }; }); return w; };
   const at = h => Date.parse(`2026-11-12T${String(h).padStart(2, '0')}:10:00Z`); // Karachi is UTC+5
-  const run = async now => { const w = mk(); w.shipments.forEach(x => { x.next_checkin = new Date(now - 3600e3).toISOString(); x.last_checkin = new Date(now - 40 * 3600e3).toISOString(); }); const mails = []; await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db: fakeDb(w), now, inbox: null, mailer: { send: async m => mails.push(m) }, log: () => {} }); return mails.filter(m => /ali@transport/.test(m.to || '') && !/^Reminder:/.test(m.subject || '')).length; };
+  const run = async now => { const w = mk(); w.shipments.forEach(x => { x.next_checkin = new Date(now - 3600e3).toISOString(); x.last_checkin = new Date(now - 40 * 3600e3).toISOString(); }); const mails = []; await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db: fakeDb(w), now, inbox: null, mailer: { send: async m => mails.push(m) }, log: () => {} }); return mails.filter(m => /ali@transport/.test(m.to || '') && !/^(Reminder|Still waiting|Quick check): /.test(m.subject || '')).length; };
   assert.ok(await run(at(5)) > 0, '10:10 in Pakistan: it goes');
   assert.equal(await run(at(8)), 0, '13:10 in Pakistan: it waits for tomorrow');
   assert.equal(await run(at(0)), 0, '05:10 in Pakistan: it waits');
@@ -795,4 +795,38 @@ test('demurrage shows its working: estimated vs confirmed, and the workspace def
   assert.equal(c.free, 7); assert.match(c.math, /set on this shipment/);
   const d = dem2({ portArrival: '2026-11-10', lastFreeDay: '2026-11-15' }, now, 'UTC', 3);
   assert.equal(d.confirmed, true); assert.match(d.math, /confirmed/);
+});
+
+test('sea check-in: after a port tap the transporter is offered a Report a delay button; that tap marks it delayed', async () => {
+  const w = waWorld(); w.wa_sent = [{ id: 'x', shipment_id: 's1', phone: '923001234567', created_at: ago(2) }];
+  w.wa_inbox = [{ id: 'i1', wamid: 'w1', phone: '923001234567', kind: 'button', body: 'At Port / Customs', payload: 's:port:aaaaaaaaaaaa', media_id: '', created_at: ago(0.2), handled_at: null }];
+  w.shipments.forEach(s => { s.next_checkin = ago(-50); });
+  const wa = fakeWA(), btns = []; wa.sendButtons = async a => { btns.push(a); return 'wamid.btn'; };
+  await main({ GMAIL_USER: 'gm@gmail.com' }, { db: fakeDb(w), now: NOW, mailer: noMail, wa, log: () => {} });
+  assert.equal(btns.length, 1); assert.equal(btns[0].buttons[0][0], 's:delayed:aaaaaaaaaaaa'); assert.match(btns[0].body, /photo/);
+  const w2 = waWorld(); w2.wa_sent = [{ id: 'x', shipment_id: 's1', phone: '923001234567', created_at: ago(2) }];
+  w2.wa_inbox = [{ id: 'i2', wamid: 'w2', phone: '923001234567', kind: 'interactive', body: 'Report a delay', payload: 's:delayed:aaaaaaaaaaaa', media_id: '', created_at: ago(0.1), handled_at: null }];
+  w2.shipments.forEach(s => { s.next_checkin = ago(-50); });
+  const wa2 = fakeWA(); const db2 = fakeDb(w2);
+  await main({ GMAIL_USER: 'gm@gmail.com' }, { db: db2, now: NOW, mailer: noMail, wa: wa2, log: () => {} });
+  assert.equal(db2.T.shipments.find(s => s.id === 's1').status, 'delayed');
+  assert.ok(wa2.texts.some(t => /delay reason/.test(t.body)));
+});
+test('a photo that was not asked for is kept as a photo, not as a verified POD', async () => {
+  const w = waWorld(); w.wa_sent = [{ id: 'x', shipment_id: 's1', phone: '923001234567', created_at: ago(2) }];
+  w.wa_inbox = [{ id: 'i2', wamid: 'w2', phone: '923001234567', kind: 'image', body: '', payload: '', media_id: 'img1', mime: 'image/jpeg', created_at: ago(0.1), handled_at: null }];
+  w.shipments.forEach(s => { s.next_checkin = ago(-50); });
+  const flags = [], wa = fakeWA(); wa.media = async () => ({ mime: 'image/jpeg', data: 'QUJD' });
+  const db = fakeDb(w); db.rpc = async (n, a) => { if (n === 'ship_flag') flags.push(a); return {}; }; db.upload = async () => {};
+  await main({ GMAIL_USER: 'gm@gmail.com' }, { db, now: NOW, mailer: noMail, wa, log: () => {} });
+  const f = flags.find(x => x.patch.docs); const keys = Object.keys(f.patch.docs);
+  assert.ok(keys.length === 1 && /^Photo from transporter/.test(keys[0]) && f.patch.docs[keys[0]].verified === false);
+  assert.ok(db.T.messages.some(m => /Not verified as a POD/.test(m.body)));
+});
+test('a shipment flagged Unconfirmed is not asked the same thing again; reminders are worded differently', async () => {
+  const w = world(); w.shipments[1].data = { ...w.shipments[1].data, unresponsive: { since: ago(40) } }; w.shipments[1].next_checkin = ago(1); w.shipments[1].last_reply = ago(4); w.shipments[1].last_checkin = ago(6);
+  const db = fakeDb(w), mails = [];
+  await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db, now: NOW, inbox: null, mailer: { send: async m => mails.push(m) }, log: () => {} });
+  assert.ok(!mails.some(m => /PO-2/.test(m.subject || '') && /ali@transport/.test(m.to || '')), 'no repeat ask for PO-2');
+  assert.ok(Date.parse(db.T.shipments.find(s => s.id === 's2').next_checkin) > NOW, 'pushed to the next slot');
 });

@@ -194,6 +194,8 @@ export async function main(env, deps) {
       await sendMail(m);
     }
   };
+  const REM_SUBJ = ['Reminder: ', 'Still waiting: ', 'Quick check: '], REM_TXT = ['Just a polite reminder, we have not heard back yet.', 'Following up on our earlier message. A short reply is all we need.', 'We have not had an answer yet. Could you let us know where this stands?'];
+  const pickV = (arr, s) => arr[[...String(s.ref || '') + String(s.last_checkin || '')].reduce((a, c) => a + c.charCodeAt(0), 0) % arr.length];
   const alertOwner = async (ship, kind, key, subject, text) => {
     // Each alert is only ever sent once, because the database refuses a duplicate.
     const made = await db.post('alerts?on_conflict=shipment_id,kind,text', { owner: ship.owner, shipment_id: ship.id, kind, text: key }, 'resolution=ignore-duplicates,return=representation');
@@ -303,6 +305,9 @@ export async function main(env, deps) {
     const reply = async text => { // a free answer inside WhatsApp's 24-hour window
       if (channel === 'whatsapp' && deps.wa && phone) { try { await deps.wa.sendText({ to: phone, body: text }); await addMsg(ship, 'sent', `Auto-reply sent by WhatsApp: "${text}"`, 'out', 'whatsapp'); } catch (e) { log('auto-reply failed:', e.message); } }
     };
+    if ((btn === 'moving' || btn === 'port') && !locked && (ship.data || {}).mode !== 'local' && channel === 'whatsapp' && deps.wa && deps.wa.sendButtons && phone) { // the sea check-in has no Delayed button, so offer one in the open window
+      try { const tag = replyTag(ship.reply_token); await deps.wa.sendButtons({ to: phone, body: 'Thanks, noted. If there is a delay or a problem, tap below. You can also send a photo of any document or the container.', buttons: [[`s:delayed:${tag}`, 'Report a delay']] }); } catch (e) { log('delay button not sent:', e.message); }
+    }
     if (btn === 'delayed' && !locked) {
       flags.delayAsked = iso(now);
       await alertOwner(ship, 'late', `delayed-btn-${key}`, `Manifest: ${ship.ref} is delayed`, `${name} tapped Delayed for ${ship.ref}. We asked for the reason and the new arrival time.`);
@@ -427,14 +432,15 @@ export async function main(env, deps) {
         }
         if (!ship || ship.archived) { await done(); continue; } // not one of ours
         const t = ship.transporter_id ? await dir(ship) : null;
-        if (r.kind === 'image' && r.media_id && !direct && deps.wa) { // a photo is the proof of delivery
+        if (r.kind === 'image' && r.media_id && !direct && deps.wa) { // a photo is the proof of delivery when one was asked for, otherwise it is kept as a photo from the transporter
+          const asPod = ship.status === 'delivered' || !!(ship.data || {}).awaitingPod;
           const img = await deps.wa.media(r.media_id);
           const ext = /png/.test(img.mime) ? 'png' : /webp/.test(img.mime) ? 'webp' : 'jpg', d0 = ship.data || {}, sid = d0.id || ship.id;
-          const path = `${ship.owner}/${sid}/pod-${Date.now()}.${ext}`;
+          const path = `${ship.owner}/${sid}/${asPod ? 'pod' : 'photo'}-${Date.now()}.${ext}`;
           await db.upload(path, Buffer.from(img.data, 'base64'), img.mime);
-          const bytes = Math.round(img.data.length * 0.75), docs = { ...(d0.docs || {}), 'Proof of delivery': { name: `POD-${ship.ref}.${ext}`, size: bytes > 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB', bytes, type: img.mime, path, ts: now, verified: true, via: 'whatsapp' } };
+          const bytes = Math.round(img.data.length * 0.75); const dkey = asPod ? 'Proof of delivery' : `Photo from transporter ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')}`, docs = { ...(d0.docs || {}), [dkey]: { name: `${asPod ? 'POD' : 'PHOTO'}-${ship.ref}.${ext}`, size: bytes > 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB', bytes, type: img.mime, path, ts: now, verified: asPod, via: 'whatsapp' } };
           await addMsg(ship, 'reply', 'Reply: (photo)', 'in', 'whatsapp');
-          await addMsg(ship, 'rep', `Proof of delivery received by WhatsApp from ${(t && t.name) || 'the transporter'} and saved. POD verified.`);
+          await addMsg(ship, 'rep', asPod ? `Proof of delivery received by WhatsApp from ${(t && t.name) || 'the transporter'} and saved. POD verified.` : `Photo received by WhatsApp from ${(t && t.name) || 'the transporter'} and saved under Documents. Not verified as a POD.`);
           await db.patch(`shipments?id=eq.${ship.id}`, { last_reply: iso(now) });
           try { await db.rpc('ship_flag', { sid: ship.id, patch: { docs, awaitingPod: null, unresponsive: null } }); } catch (e) { /* schema20 not run yet */ }
           stat.replies++; await done(); continue;
@@ -477,7 +483,7 @@ export async function main(env, deps) {
             const gate = await spend(s.owner, 'email');
             if (gate.ok) {
               const mail = buildCheckin({ site, gmail, ship: s, transporter: t, profile: p });
-              try { await sendFor(s.owner, p, { from: mail.from, to: mail.to, replyTo: mail.replyTo, subject: 'Reminder: ' + mail.subject, text: 'Just a polite reminder, we have not heard back yet.\n\n' + mail.text, html: mail.html }); sentFu = true; room--; }
+              try { await sendFor(s.owner, p, { from: mail.from, to: mail.to, replyTo: mail.replyTo, subject: pickV(REM_SUBJ, s) + mail.subject, text: pickV(REM_TXT, s) + '\n\n' + mail.text, html: mail.html }); sentFu = true; room--; }
               catch (e) { await unspend(s.owner, 'email', gate.src); throw e; }
               await addMsg(s, 'sent', `Sent a polite follow-up to ${name}, no reply after ${agoText(el)}`);
             }
@@ -515,6 +521,7 @@ export async function main(env, deps) {
             const pl = await planOf(s.owner);
             if (pl && capOf(pl, 'wa', (deps && deps.limits) || LIMITS) <= 0) to = ''; // WhatsApp is not in this plan
           }
+          if ((s.data || {}).unresponsive) { await db.patch(`shipments?id=eq.${s.id}`, { next_checkin: nextCheckin(now, s.freq_hours) }); continue; } // flagged Unconfirmed: stop repeating the same ask, a person should call
           if (!canMail && !to) { await db.patch(`shipments?id=eq.${s.id}`, { next_checkin: nextCheckin(now, s.freq_hours) }); continue; }
           let did = false, mailLang = '';
           if (to) {
