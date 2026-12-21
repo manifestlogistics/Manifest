@@ -1149,7 +1149,7 @@ function filtered(){
   if(V.filter==='delayed'&&!['delayed','customs_hold'].includes(s.status))return false;
   if(V.filter==='in_transit'&&s.status!=='in_transit')return false;
   if(V.filter==='pending'&&s.status!=='pending')return false;
-  if(q&&![s.ref,s.supplier,ident(s),s.bol,s.driver,tp(s).name,s.origin,s.dest,s.zone,s.containerId,docNums(s).join(' ')].join(' ').toLowerCase().includes(q))return false;
+  if(q&&![s.ref,s.supplier,ident(s),s.bol,s.driver,tp(s).name,s.origin,s.dest,s.zone,s.containerId,docNums(s).join(' '),Object.values(s.docs||{}).map(d=>d&&d.name).join(' '),(S.vault||[]).filter(v=>v.sid===s.id).map(v=>v.name).join(' ')].join(' ').toLowerCase().includes(q))return false;
   return fmatch(s)})}
 function fbarHtml(){const f=F(),uniq=a=>[...new Set(a.filter(Boolean))].sort(),all=active();
  const sel=(k,opts,lab)=>`<select aria-label="${lab}" class="${f[k]?'on':''}" onchange="fset('${k}',this.value)"><option value="">${lab}: Any</option>${opts.map(o=>`<option value="${esc(o[0])}" ${f[k]===o[0]?'selected':''}>${esc(o[1])}</option>`).join('')}</select>`;
@@ -1469,7 +1469,15 @@ function parseMail(){
  const pre={mode:mode(),supplier:m(/(?:supplier|shipper|from)\s*[:\-]\s*(.+)/i),containerId:m(/(?:container|cont\.?)\s*(?:no\.?|#|id)?\s*[:\-]?\s*([A-Z]{4}\d{7})/i),bol:m(/(?:b\/l|bill of lading|bol)\s*(?:no\.?|#)?\s*[:\-]?\s*([A-Z0-9\-]{6,})/i),origin:m(/(?:port of loading|origin)\s*[:\-]\s*(.+)/i),dest:m(/(?:port of discharge|destination)\s*[:\-]\s*(.+)/i),vehicle:m(/(?:vehicle|truck)\s*(?:no\.?|#)?\s*[:\-]?\s*([A-Z0-9\- ]{4,12})/i),ref:m(/(?:po|order|ref(?:erence)?)\s*(?:no\.?|#)?\s*[:\-]?\s*([A-Z0-9\-]{3,})/i)};
  if(pre.vehicle&&!pre.containerId)pre.mode='local';
  if(!pre.containerId&&!pre.vehicle&&!pre.bol&&!pre.supplier){$('#fw').insertAdjacentHTML('afterend','<div class="sm" style="color:var(--red-tx)" role="alert">We couldn&#39;t find any details. Try lines like "Container: MSKU1234567".</div>');return}
- closeModal();setTimeout(()=>{editShip(0,pre);toast('Done! Please check the details and add the transporter.')},50)}
+ V.fwdPre=pre;const L=pre.mode==='local',rows=[['Order number',pre.ref],['Supplier',pre.supplier],...(L?[['Truck number',pre.vehicle]]:[['Container number',pre.containerId],['Shipping document number',pre.bol]]),['Shipped from',pre.origin],['Delivering to',pre.dest]];
+ const nf=rows.filter(r=>!r[1]).length;
+ openModal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><h2>Check what we found</h2><button class="icon-btn" aria-label="Close" onclick="closeModal()">${icon('x')}</button></div>
+ <p class="sm mute" style="margin-bottom:10px">We read these from your email. Nothing is created until you confirm on the next screen.</p>
+ <div class="card" style="padding:4px 14px">${rows.map(([k,v])=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-top:1px solid var(--line)"><span class="sm mute">${esc(k)}</span><b class="sm" style="text-align:right;word-break:break-word;${v?'':'color:var(--amber-tx);font-weight:600'}">${v?esc(v):'Not found'}</b></div>`).join('').replace('border-top:1px solid var(--line)','border-top:0')}</div>
+ ${nf?`<p class="xs mute" style="margin-top:8px">${nf} field${nf===1?'':'s'} not found. You can type ${nf===1?'it':'them'} in on the next screen.</p>`:''}
+ <p class="xs mute" style="margin-top:8px">Manifest asks your transporter by email or WhatsApp. It does not read carrier or port systems, so the status is what your transporter tells you.</p>
+ <div style="display:flex;gap:8px;margin-top:12px"><button class="btn" style="flex:1" onclick="fwdMail()">Back</button><button class="btn pri" style="flex:2" onclick="fwdGo()">Looks right, continue</button></div>`)}
+function fwdGo(){const pre=V.fwdPre;if(!pre)return;closeModal();setTimeout(()=>{editShip(0,pre);toast('Please check the details and add the transporter.')},50)}
 /* ============ history ============ */
 function histItems(){
  const q=V.hq.trim().toLowerCase();
