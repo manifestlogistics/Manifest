@@ -764,3 +764,22 @@ test('a check-in that is due at night waits for the sending window instead of go
   const mails2 = []; await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db: fakeDb(w2), now: day, inbox: null, mailer: { send: async m => mails2.push(m) }, log: () => {} });
   assert.ok(mails2.some(m => /ali@transport/.test(m.to || '')), 'they go out inside the window');
 });
+
+test('a time chosen on the shipment: it goes out in that hour only, whatever the general hours are', async () => {
+  const mk = () => { const w = world(); w.profiles[0].settings.settings.tzId = 'Asia/Karachi'; w.shipments.forEach(x => { x.data = { ...(x.data || {}), sendAt: 10 }; }); return w; };
+  const at = h => Date.parse(`2026-11-12T${String(h).padStart(2, '0')}:10:00Z`); // Karachi is UTC+5
+  const run = async now => { const w = mk(); w.shipments.forEach(x => { x.next_checkin = new Date(now - 3600e3).toISOString(); x.last_checkin = new Date(now - 40 * 3600e3).toISOString(); }); const mails = []; await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db: fakeDb(w), now, inbox: null, mailer: { send: async m => mails.push(m) }, log: () => {} }); return mails.filter(m => /ali@transport/.test(m.to || '') && !/^Reminder:/.test(m.subject || '')).length; };
+  assert.ok(await run(at(5)) > 0, '10:10 in Pakistan: it goes');
+  assert.equal(await run(at(8)), 0, '13:10 in Pakistan: it waits for tomorrow');
+  assert.equal(await run(at(0)), 0, '05:10 in Pakistan: it waits');
+});
+test('a reply that contradicts the current status goes to review instead of changing it', async () => {
+  const w = world(); const s = w.shipments[1]; s.status = 'customs_hold';
+  const db = fakeDb(w);
+  const inbox = { unread: async () => [{ uid: 1, from: 'ali@transport.com', to: ['gm+bbbbbbbbbbbb@gmail.com'], cc: [], subject: 'Re: Update request: PO-2 [MF-bbbbbbbbbbbb]', text: 'Container delivered to the warehouse today.', headers: {} }], seen: async () => {} };
+  await main({ GMAIL_USER: 'gm@gmail.com', ADMIN_EMAIL: 'admin@x.com' }, { db, now: NOW, inbox, mailer: { send: async () => {} }, log: () => {} });
+  const T = db.T.shipments.find(x => x.id === 's2');
+  assert.equal(T.status, 'customs_hold', 'the status is not overwritten');
+  const flags = db.flags || [];
+  assert.ok(db.T.messages.some(m => m.shipment_id === 's2' && /contradicts the current status/.test(m.body)));
+});

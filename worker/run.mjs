@@ -268,11 +268,12 @@ export async function main(env, deps) {
     if (ai && ai.summary) await addMsg(ship, 'rep', `AI read: ${ai.summary}${ai.eta ? ' ETA: ' + ai.eta + '.' : ''}${ai.location ? ' Location: ' + ai.location + '.' : ''}`);
     const upd = { last_reply: iso(now) };
     const flags = { unresponsive: null };
-    const review = !direct && !locked && needsReview(said, ai, aiRan);
+    const contradict = !direct && (said || pick.by === 'ai') && ((ship.status === 'customs_hold' && status === 'delivered') || (ship.status === 'delivered' && ['delayed', 'customs_hold'].includes(status)));
+    const review = !direct && ((!locked && needsReview(said, ai, aiRan)) || !!contradict);
     if (review) {
       // too vague to act on: keep the status as it is and ask a person to decide
-      flags.review = { ts: iso(now), said: String(said || '').slice(0, 400), from: who, suggest: ai && ai.status && ai.status !== 'unclear' ? ai.status : null };
-      await addMsg(ship, 'warn', `Needs review: the reply from ${who} was not clear enough to act on. Status left as ${LABELS[ship.status] || ship.status}.`);
+      flags.review = { ts: iso(now), said: String(said || '').slice(0, 400), from: who, suggest: ai && ai.status && ai.status !== 'unclear' ? ai.status : (contradict ? status : null), ...(contradict ? { reason: `This says ${LABELS[status].toLowerCase()}, but the shipment is ${LABELS[ship.status].toLowerCase()}.` } : {}) };
+      await addMsg(ship, 'warn', contradict ? `Needs review: the reply from ${who} contradicts the current status (${LABELS[ship.status]}). Status left unchanged.` : `Needs review: the reply from ${who} was not clear enough to act on. Status left as ${LABELS[ship.status] || ship.status}.`);
       await alertOwner(ship, 'review', `review-${key}`, `Manifest: please check the reply about ${ship.ref}`, `${who} replied about ${ship.ref}:\n"${said}"\n\nIt was not clear enough for us to change the status. Open Manifest to approve a status or choose another one.`);
     } else {
       flags.review = null;
@@ -486,8 +487,8 @@ export async function main(env, deps) {
         }
         if (el >= ur * HR && !(data.unresponsive && data.unresponsive.since === s.last_checkin)) {
           try { await db.rpc('ship_flag', { sid: s.id, patch: { unresponsive: { since: s.last_checkin, ts: iso(now) } } }); } catch (e) { /* schema20 not run yet */ }
-          const sent = await alertOwner(s, 'silent', 'asked-' + s.last_checkin, `Manifest: ${name} is not responding about ${s.ref}`, `${name} has not replied about ${s.ref} for ${agoText(el)}, even after a follow-up.\n\nWe marked this shipment as an unresponsive carrier. You may want to call them.`);
-          if (sent) { await addMsg(s, 'warn', `Unresponsive carrier: no reply from ${name} for ${agoText(el)}. You may want to call them.`); stat.silent++; }
+          const sent = await alertOwner(s, 'silent', 'asked-' + s.last_checkin, `Manifest: ${name} is not responding about ${s.ref}`, `${name} has not replied about ${s.ref} for ${agoText(el)}, even after a follow-up.\n\nWe marked this shipment as Unconfirmed, so its status is not verified. Please call them.`);
+          if (sent) { await addMsg(s, 'warn', `Unconfirmed: no reply from ${name} for ${agoText(el)}. Please call them.`); stat.silent++; }
         }
       } catch (e) { stat.errors++; log('silence error:', e.message); }
     }
@@ -503,7 +504,10 @@ export async function main(env, deps) {
       for (const s of due) {
         try {
           const t = trs.find(x => x.id === s.transporter_id), p = prs.find(x => x.id === s.owner) || {};
-          await loadTz(s.owner); if (!sendOk(s.owner)) continue; // outside the owner's sending hours: it stays due and goes out when the window opens
+          await loadTz(s.owner);
+          const sa = (s.data || {}).sendAt; // a time chosen on this shipment: it goes out in that hour (plus one more hour of slack)
+          if (Number.isInteger(sa) && sa >= 0 && sa <= 23) { if ((localParts(now, tzOf(s.owner)).hour - sa + 24) % 24 > 1) continue; }
+          else if (!sendOk(s.owner)) continue; // outside the owner's sending hours: it stays due and goes out when the window opens
           const canMail = !!(t && validEmail(t.email));
           let to = '';
           if ((s.channel || (s.data || {}).channel) === 'both' && deps.wa && t) {
