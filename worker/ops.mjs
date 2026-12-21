@@ -26,14 +26,16 @@ export const addDays = (dateStr, n) => new Date(Date.parse(dateStr + 'T00:00:00Z
 const nice = d => { const [y, m, dd] = d.split('-').map(Number); return `${MON[m - 1]} ${dd}`; };
 
 /** Free days left and when demurrage starts. Returns null when there is no port arrival date. */
-export function demurrage({ portArrival, freeDays, lastFreeDay }, now, tz = 'UTC') {
+export function demurrage({ portArrival, freeDays, lastFreeDay }, now, tz = 'UTC', def = 5) {
   const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
-  let free = 5, startDate;
+  const dflt = Number.isFinite(+def) && def !== '' && def != null ? Math.min(60, Math.max(0, Math.round(+def))) : 5; let free = dflt, startDate;
   if (ok(lastFreeDay)) { startDate = addDays(lastFreeDay, 1); free = ok(portArrival) ? Math.round((Date.parse(startDate) - Date.parse(portArrival)) / DAY) : 0; }
-  else if (ok(portArrival)) { free = Math.min(60, Math.max(0, Number.isFinite(+freeDays) && freeDays !== '' && freeDays != null ? Math.round(+freeDays) : 5)); startDate = addDays(portArrival, free); }
+  else if (ok(portArrival)) { free = Math.min(60, Math.max(0, Number.isFinite(+freeDays) && freeDays !== '' && freeDays != null ? Math.round(+freeDays) : dflt)); startDate = addDays(portArrival, free); }
   else return null;
   const startMs = zonedStart(startDate, tz), left = startMs - now, days = Math.ceil(left / DAY);
-  return { free, startDate, startMs, startsText: nice(startDate), hoursLeft: left / 36e5, daysLeft: days, state: left <= 0 ? 'late' : left <= 2 * DAY ? 'soon' : 'ok',
+  const confirmed = ok(lastFreeDay), own = !confirmed && Number.isFinite(+freeDays) && freeDays !== '' && freeDays != null;
+  const math = confirmed ? `Last free day ${nice(lastFreeDay)} (confirmed), so demurrage starts ${nice(startDate)}` : `Arrived ${nice(portArrival)} + ${free} free day${free === 1 ? '' : 's'} (${own ? 'set on this shipment' : 'your default'}) = demurrage starts ${nice(startDate)}. Estimate: confirm the real last free day with the shipping line`;
+  return { free, startDate, startMs, confirmed, math, startsText: nice(startDate), hoursLeft: left / 36e5, daysLeft: days, state: left <= 0 ? 'late' : left <= 2 * DAY ? 'soon' : 'ok',
     label: left <= 0 ? `Demurrage running since ${nice(startDate)}` : `${days} Free Day${days === 1 ? '' : 's'} Left \u2022 Demurrage starts ${nice(startDate)}` };
 }
 

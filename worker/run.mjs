@@ -158,8 +158,8 @@ export async function main(env, deps) {
   const ownerEmail = async id => { if (!(id in emails)) { try { emails[id] = ((await db.user(id)) || {}).email || ''; } catch (e) { emails[id] = ''; } } return emails[id]; };
   const extra = {};
   const tzc = {};
-  const tzOf = id => tzc[id] || 'UTC'; const winc = {};
-  const loadTz = async id => { if (id in tzc) return; try { const p = (await db.get(`profiles?select=settings&id=eq.${id}`)) || []; const st = (p[0] && p[0].settings && p[0].settings.settings) || {}; tzc[id] = st.tzId || 'UTC'; winc[id] = [st.sendFrom, st.sendTo]; } catch (e) { tzc[id] = 'UTC'; } };
+  const tzOf = id => tzc[id] || 'UTC'; const winc = {}, dfc = {}; const defFree = id => dfc[id];
+  const loadTz = async id => { if (id in tzc) return; try { const p = (await db.get(`profiles?select=settings&id=eq.${id}`)) || []; const st = (p[0] && p[0].settings && p[0].settings.settings) || {}; tzc[id] = st.tzId || 'UTC'; winc[id] = [st.sendFrom, st.sendTo]; dfc[id] = st.freeDays; } catch (e) { tzc[id] = 'UTC'; } };
   const sendOk = id => { const w = winc[id] || []; return inSendWindow(now, tzOf(id), w[0], w[1]); }; // messages to transporters only go out in the owner's sending hours
   const alertTo = async id => {
     const list = [await ownerEmail(id)];
@@ -280,7 +280,7 @@ export async function main(env, deps) {
       if (!locked && (said || pick.by === 'ai' || pick.by === 'button')) {
         upd.status = status;
         if (status !== ship.status) {
-          await addMsg(ship, status === 'delayed' || status === 'customs_hold' ? 'warn' : 'rep', `Status changed to ${LABELS[status]}, based on ${pick.by === 'button' ? 'a button reply' : 'a reply'} from ${who} at ${when}: "${String(said || '').slice(0, 160)}"`);
+          await addMsg(ship, status === 'delayed' || status === 'customs_hold' ? 'warn' : 'rep', `Status changed to ${LABELS[status]}, based on ${pick.by === 'button' ? 'a button reply' : pick.by === 'ai' ? 'an AI read of a reply' : 'a reply'} from ${who} at ${when}: "${String(said || '').slice(0, 160)}"`);
           if (status === 'delayed' || status === 'customs_hold') {
             await alertOwner(ship, 'late', `${status}-${iso(now).slice(0, 13)}`, `Manifest: ${ship.ref} is ${LABELS[status].toLowerCase()}`, `${name} replied about ${ship.ref}:\n"${said}"\n\nWe marked it as ${LABELS[status]}.`);
           }
@@ -296,7 +296,7 @@ export async function main(env, deps) {
       if (!d0.portArrival) {
         const parts = localParts(now, tzOf(ship.owner));
         flags.portArrival = parts.date;
-        const dm = demurrage({ portArrival: parts.date, freeDays: d0.freeDays }, now, tzOf(ship.owner));
+        const dm = demurrage({ portArrival: parts.date, freeDays: d0.freeDays }, now, tzOf(ship.owner), defFree(ship.owner));
         await addMsg(ship, 'rep', `Port arrival recorded for ${parts.date}. Free time: ${dm.free} days, demurrage starts ${dm.startsText}.`);
       }
     }
@@ -557,12 +557,12 @@ export async function main(env, deps) {
       try {
         const d0 = s.data || {}; if (!d0.portArrival && !d0.lastFreeDay) continue;
         await loadTz(s.owner);
-        const dm = demurrage(d0, now, tzOf(s.owner)); if (!dm) continue;
+        const dm = demurrage(d0, now, tzOf(s.owner), defFree(s.owner)); if (!dm) continue;
         const t = s.transporter_id ? await dir(s) : null;
         const step = dm.hoursLeft <= 0 ? 0 : dm.hoursLeft <= 24 ? 24 : dm.hoursLeft <= 48 ? 48 : -1;
         if (step < 0) continue;
         const what = step === 0 ? `Demurrage has started on ${s.ref}` : `${s.ref}: free time ends in ${step} hours`;
-        const sent = await alertOwner(s, 'demurrage', `dem${step}-${dm.startDate}`, `Manifest: ${what}`, `${what}.\n\n${dm.label}.${identOf(d0) ? '\nContainer: ' + identOf(d0) : ''}${t ? '\nCarrier: ' + t.name : ''}\n\nMove or clear the container to avoid port charges.`);
+        const sent = await alertOwner(s, 'demurrage', `dem${step}-${dm.startDate}`, `Manifest: ${what}`, `${what}.\n\n${dm.label}.\nHow we worked it out: ${dm.math}.${identOf(d0) ? '\nContainer: ' + identOf(d0) : ''}${t ? '\nCarrier: ' + t.name : ''}\nOwner: ${d0.assignee || 'unassigned'}\nAction: ${dm.hoursLeft <= 0 ? 'clear the container now and ask the shipping line for the exact charges' : 'book the pick-up or clearance before free time ends'}.`);
         if (sent) { await addMsg(s, 'warn', `${what}. ${dm.label}.`); stat.demurrage = (stat.demurrage || 0) + 1; }
       } catch (e) { stat.errors++; log('demurrage error:', e.message); }
     }
@@ -581,7 +581,7 @@ export async function main(env, deps) {
         const ships = (await db.get(`shipments?select=*&owner=eq.${p.id}&archived=eq.false&limit=1000`)) || [];
         const act = ships.filter(x => !['delivered', 'cancelled'].includes(x.status));
         const att = act.filter(x => ['delayed', 'customs_hold'].includes(x.status) || (x.data && (x.data.review || x.data.unresponsive)) || (x.status === 'pending' && x.last_checkin && now - Date.parse(x.last_checkin) > 24 * HR)).map(x => `${x.ref}: ${x.data && x.data.review ? 'reply needs review' : x.data && x.data.unresponsive ? 'carrier not responding' : (LABELS[x.status] || x.status)}`);
-        const dem = act.map(x => ({ x, d: demurrage(x.data || {}, now, tz) })).filter(y => y.d && y.d.daysLeft <= 3).map(y => `${y.x.ref}: ${y.d.label}`);
+        const dem = act.map(x => ({ x, d: demurrage(x.data || {}, now, tz, st.freeDays) })).filter(y => y.d && y.d.daysLeft <= 3).map(y => `${y.x.ref}: ${y.d.label}`);
         const dlv = ships.filter(x => x.status === 'delivered' && ((Array.isArray(x.status_log) && x.status_log.length ? Date.parse(x.status_log[x.status_log.length - 1].t) : Date.parse(x.last_reply || 0)) > now - 24 * HR)).length;
         const text = briefingText({ biz: p.business_name, active: act.length, attention: att, demurrageList: dem, delivered: dlv, site });
         const to = (await alertTo(p.id)).join(', ');

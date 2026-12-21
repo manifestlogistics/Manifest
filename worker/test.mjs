@@ -783,3 +783,16 @@ test('a reply that contradicts the current status goes to review instead of chan
   const flags = db.flags || [];
   assert.ok(db.T.messages.some(m => m.shipment_id === 's2' && /contradicts the current status/.test(m.body)));
 });
+
+import { demurrage as dem2 } from './ops.mjs';
+test('demurrage shows its working: estimated vs confirmed, and the workspace default free days', () => {
+  const now = Date.parse('2026-11-12T12:00:00Z');
+  const a = dem2({ portArrival: '2026-11-10' }, now, 'UTC'); // default 5
+  assert.equal(a.free, 5); assert.equal(a.confirmed, false); assert.match(a.math, /5 free days \(your default\)/); assert.match(a.math, /Estimate/);
+  const b = dem2({ portArrival: '2026-11-10' }, now, 'UTC', 3);
+  assert.equal(b.free, 3); assert.equal(b.startDate, '2026-11-13');
+  const c = dem2({ portArrival: '2026-11-10', freeDays: 7 }, now, 'UTC', 3);
+  assert.equal(c.free, 7); assert.match(c.math, /set on this shipment/);
+  const d = dem2({ portArrival: '2026-11-10', lastFreeDay: '2026-11-15' }, now, 'UTC', 3);
+  assert.equal(d.confirmed, true); assert.match(d.math, /confirmed/);
+});
