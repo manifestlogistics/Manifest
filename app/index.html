@@ -546,6 +546,7 @@ const IC={
  phone:'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
  tablet:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M11 18h2"/>',
  computer:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+ digest:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
  documents:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
  plus:'<path d="M12 5v14M5 12h14"/>',
  ship:'<path d="M3 17l2 3h14l2-3"/><path d="M5 17v-7l7-3 7 3v7"/><path d="M12 7V3"/>',
@@ -949,7 +950,7 @@ function applyTheme(){
 matchMedia('(prefers-color-scheme: dark)').addEventListener&&matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(S)applyTheme()});
 
 /* ============ shell ============ */
-const TABS=[['dashboard','Dashboard'],['shipments','Shipments'],['directory','Contacts'],['documents','Documents']];
+const TABS=[['dashboard','Dashboard'],['shipments','Shipments'],['directory','Contacts'],['documents','Documents'],['digest','Digest']];
 function go(t){V.tab=t;V.open=null;V.sel=new Set();V.selMode=false;render();window.scrollTo(0,0)}
 function av(sz,cls){const u=S.user,ini=(u.name||'?').trim().split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
  return`<span class="av ${cls||''}" style="width:${sz}px;height:${sz}px;font-size:${Math.round(sz*.38)}px">${u.photo?`<img src="${u.photo}" alt="">`:esc(ini)}</span>`}
@@ -983,10 +984,10 @@ function render(){
  $('#appbar').innerHTML=`<div class="brand">${LOGO}Manifest</div><div class="tools"><button class="icon-btn" style="border:0;box-shadow:none" aria-label="Search" onclick="openSearch()">${icon('search')}</button><button class="icon-btn bell" style="border:0;box-shadow:none" aria-label="Notifications" onclick="openNotifs()">${icon('bell')}${unreadN()?`<b class="bdg">${unreadN()}</b>`:''}</button>${HAM2}</div>`;
  $('#bnav').innerHTML=TABS.map(([k,l])=>`<button class="${V.tab===k?'on':''}" onclick="go('${k}')" aria-label="${l}">${icon(k)}${l}</button>`).join('');
  const m=$('#main');
- m.innerHTML=(launchPhase()==='locked'&&V.tab!=='settings'?wall():banner()+({dashboard:vDash,shipments:vShip,history:vHist,directory:vDir,settings:vSet,kpi:vKpi,documents:vDocs})[V.tab]());
+ m.innerHTML=(launchPhase()==='locked'&&V.tab!=='settings'?wall():banner()+({dashboard:vDash,shipments:vShip,history:vHist,directory:vDir,settings:vSet,kpi:vKpi,documents:vDocs,digest:vDigest})[V.tab]());
  if(m.dataset.v!==V.tab+V.set){m.dataset.v=V.tab+V.set;m.classList.remove('fade');void m.offsetWidth;m.classList.add('fade')}
  if(V.tab==='shipments')wireSwipe();
- m.querySelectorAll('.empty').forEach(e=>{if(!e.querySelector('.eico'))e.insertAdjacentHTML('afterbegin','<span class="eico auto">'+icon(V.tab==='documents'?'file':V.tab==='directory'?'directory':V.tab==='settings'?'settings':'shipments')+'</span>')});
+ m.querySelectorAll('.empty').forEach(e=>{if(!e.querySelector('.eico'))e.insertAdjacentHTML('afterbegin','<span class="eico auto">'+icon(V.tab==='digest'?'digest':V.tab==='documents'?'file':V.tab==='directory'?'directory':V.tab==='settings'?'settings':'shipments')+'</span>')});
 }
 function sysStrip(){const a=countedActive();let nx=Infinity;a.forEach(x=>{const d=nextCheck(x)-Date.now();if(d<nx)nx=d});
  const t=!a.length?'No check-ins scheduled':nx<=MIN?'Next check-in batch due now':nx<HR?'Next check-in batch in '+Math.round(nx/MIN)+'m':nx<DAY?'Next check-in batch in '+Math.round(nx/HR)+'h':'Next check-in batch in '+Math.round(nx/DAY)+'d';
@@ -1286,7 +1287,7 @@ function saveView(){const nm=(prompt('Name this view (for example, Karachi impor
 function applyView(id){const v=(S.settings.views||[]).find(x=>x.id===id);if(!v)return;V.q=v.q||'';V.f=Object.assign(F0(),JSON.parse(JSON.stringify(v.f||{})));V.quick=v.quick||'all';V.sort=v.sort||{k:'next',d:1};V.pin=v.pin!==false;V.asg=v.asg||'';V.filter=v.filter||'all';V.viewId=id;render()}
 function delView(id){S.settings.views=(S.settings.views||[]).filter(v=>v.id!==id);if(V.viewId===id)V.viewId=null;save();render()}
 function logChg(s,text,type){s.tl.unshift({by:S.user.email,ts:Date.now(),type:type||'rep',text:text+' by '+S.user.name})}
-function setStatus(s,v){if(!s||s.status===v||!ST[v])return false;const o=ST[s.status][0];s.status=v;if(v==='delayed'||v==='customs_hold')s.hadDelay=true;delete s.review;s.tl.unshift({by:S.user.email,ts:Date.now(),type:v==='delayed'||v==='customs_hold'?'warn':'rep',text:'Status changed from '+o+' to '+ST[v][0]+' by '+S.user.name});return true}
+function setStatus(s,v){if(!s||s.status===v||!ST[v])return false;const o=ST[s.status][0];s.status=v;s.statusAt=Date.now();if(v==='delayed'||v==='customs_hold')s.hadDelay=true;delete s.review;s.tl.unshift({by:S.user.email,ts:Date.now(),type:v==='delayed'||v==='customs_hold'?'warn':'rep',text:'Status changed from '+o+' to '+ST[v][0]+' by '+S.user.name});return true}
 function inlineStatus(id,v){if(blocked()){render();return}const s=byId(id);if(setStatus(s,v)){save();toast(s.ref+': '+ST[v][0])}render()}
 function bulkStatus(v){if(blocked()||!ST[v])return;let n=0;[...V.sel].forEach(i=>{if(setStatus(byId(i),v))n++});V.sel=new Set();save();toast(n+' shipment'+(n===1?'':'s')+' set to '+ST[v][0]);render()}
 document.addEventListener('keydown',e=>{if(V.tab!=='shipments'||e.ctrlKey||e.metaKey||e.altKey)return;const t=e.target,tag=(t&&t.tagName)||'';if(/INPUT|TEXTAREA|SELECT/.test(tag)||(t&&t.isContentEditable)||$('#modal').classList.contains('show'))return;
@@ -1639,6 +1640,129 @@ function showLog(id){const s=byId(id);const txt=[s.ref+' · '+s.supplier,ident(s
 
 /* ============ directory ============ */
 function delayRate(d){const l=S.shipments.filter(s=>s.transporter===d.id&&!s.deletedAt);if(!l.length)return null;return Math.round(l.filter(s=>s.hadDelay||['delayed','customs_hold'].includes(s.status)).length/l.length*100)}
+/* ===== Email Digest: forwarded emails -> prioritized digest, linked to shipments. Draft-first: Manifest never sends these replies. ===== */
+let DG={loaded:false,loading:false,err:'',emails:[],drafts:{},digests:[],slug:'',on:true,busy:false,sec:{}};
+const DG_DOM='manifestlogistics.app',DG_CAD=[['morning','Morning','8:00'],['mid','Mid-day','13:00'],['eod','End of day','18:00']];
+const DG_INT={status_check:'Status check',doc_request:'Document request',billing_dispute:'Billing question',delay_notice:'Delay notice',other:'Other'};
+const DG_ROLE={client:'Client',customs:'Customs',carrier:'Carrier',finance:'Finance',unknown:'Unknown sender'};
+const dgAlias=()=>DG.slug?'digest+'+DG.slug+'@'+DG_DOM:'';
+const dgShip=e=>e.shipment_id?S.shipments.find(s=>s.uid===e.shipment_id):null;
+function dgUpd(s){let t=Math.max(s.lastReply||0,s.statusAt||0);(s.tl||[]).forEach(x=>{if(x.type==='reply'||/^Status (changed|set)/.test(x.text||'')||/phone call/i.test(x.text||''))t=Math.max(t,x.ts||0)});return t||s.created||0}
+const dgStale=s=>Date.now()-dgUpd(s)>DAY;
+const dgExc=s=>s.status==='delayed'||s.status==='customs_hold'||!!s.review;
+function dgAnswered(e,s){if(e.state==='answered')return true;if(e.state==='dismissed')return false;return !!s&&e.intent==='status_check'&&!dgExc(s)&&!dgStale(s)}
+function dgAgo(ms){if(!ms)return'not updated yet';const h=Math.floor((Date.now()-ms)/HR);return h<1?'less than an hour ago':h<48?h+' hour'+(h===1?'':'s')+' ago':Math.floor(h/24)+' days ago'}
+function dgDraft(e,s){
+ const nm=String(e.sender||'').replace(/<[^>]*>/g,'').replace(/["']/g,'').trim(),first=(nm&&!nm.includes('@')?nm:'').split(/\s+/)[0],hi='Hi '+(first||'there')+',';
+ const sign='\n\nKind regards,\n'+(S.user.name||'')+(S.settings.biz?'\n'+S.settings.biz:''),f={};
+ if(e.intent==='billing_dispute')f.billing_dispute=true;
+ if(!s){f.unmatched_ref=true;return{body:hi+'\n\nThanks for your email. We could not match it to one of our shipments yet. Could you please send the order number, container number or bill of lading number you are asking about?\n\nWe will come straight back to you once we have it.'+sign,flags:f}}
+ const lab=(ST[s.status]||ST.pending)[0],pa=s.portArrival?String(s.portArrival).slice(0,10):'',facts='Status: '+lab+(pa?'\nExpected arrival: '+pa:'')+'\nLast updated: '+dgAgo(dgUpd(s));
+ if(dgExc(s))f.exception_row=true;if(dgStale(s))f.stale_status=true;if(e.match_how==='partial')f.partial_match=true;
+ let mid;
+ if(e.intent==='billing_dispute')mid='Thank you for raising this about '+s.ref+'. We are checking the billing details and will reply with a confirmed answer shortly.\n\nFor reference, the shipment currently shows:\n'+facts;
+ else if(e.intent==='doc_request'){const have=docNames(s).filter(n=>(s.docs||{})[n]||(S.vault||[]).some(d=>d.sid===s.id&&d.type===n));mid=have.length?'Thanks for your message about '+s.ref+'. The documents we hold for this shipment are: '+have.join(', ')+'.\n\nIf you need something that is not on this list, please tell us which one and we will chase it.':'Thanks for your message about '+s.ref+'. We do not hold any documents for this shipment yet. We are asking the transporter for them and will forward them as soon as they arrive.'}
+ else if(e.intent==='delay_notice')mid='Thank you for letting us know about '+s.ref+'. We are confirming the new timing with the transporter and will update you.\n\nCurrent position on our side:\n'+facts;
+ else mid='Thanks for your message about '+s.ref+'.\n\n'+facts;
+ if(f.stale_status||f.exception_row)mid+='\n\n(We are confirming this with the transporter now and will send an update if anything changes.)';
+ return{body:hi+'\n\n'+mid+sign,flags:f}}
+const DG_FLAG={exception_row:['Shipment has an exception','b-red'],stale_status:['Status older than 24 hours','b-amber'],billing_dispute:['Billing question: check before replying','b-amber'],unmatched_ref:['Not linked to a shipment','b-gray'],partial_match:['Matched on part of a number: check it is the right shipment','b-amber']};
+const dgFlagChips=f=>Object.keys(f||{}).filter(k=>f[k]&&DG_FLAG[k]).map(k=>`<span class="badge ${DG_FLAG[k][1]}">${DG_FLAG[k][0]}</span>`).join(' ');
+function dgErr(e){const m=String((e&&e.message)||'');return /relation|does not exist|schema cache|inbound_emails|digest_slug|42P01|PGRST/i.test(m)||e&&e.status===404?'setup':(e&&e.net)?'offline':'fail'}
+async function dgLoad(){
+ if(DG.loading)return;DG.loading=true;DG.err='';
+ try{
+  const w=WSID(),since=new Date(Date.now()-30*DAY).toISOString();
+  const [pf,em,dr,dg]=await Promise.all([api('profiles?id=eq.'+w+'&select=digest_slug,digest_on'),api('inbound_emails?select=*&owner=eq.'+w+'&received_at=gte.'+encodeURIComponent(since)+'&order=received_at.desc&limit=300'),api('email_drafts?select=*&owner=eq.'+w+'&order=created_at.desc&limit=600'),api('email_digests?select=*&owner=eq.'+w+'&order=period_end.desc&limit=8')]);
+  const p=(pf&&pf[0])||{};DG.slug=p.digest_slug||'';DG.on=p.digest_on!==false;DG.emails=em||[];DG.drafts={};(dr||[]).forEach(d=>{DG.drafts[d.inbound_email_id]=d});DG.digests=dg||[];DG.loaded=true;
+ }catch(e){DG.err=dgErr(e)}
+ DG.loading=false;if(V.tab==='digest')render()}
+async function dgTurnOn(){if(blocked())return;if(curRole()!=='owner'){toast('Only the workspace owner can turn this on.');return}
+ try{DG.slug=await api('rpc/digest_setup',{method:'POST',body:{}});DG.on=true;toast('Email Digest is on');render()}catch(e){toast(dgErr(e)==='setup'?'Run schema23.sql in Supabase first (see the note below).':'Could not turn it on. Try again.')}}
+async function dgPause(){if(blocked())return;if(curRole()!=='owner'&&curRole()!=='admin'){toast('Ask the owner to pause forwarding.');return}
+ try{await api('rpc/digest_pause',{method:'POST',body:{p:DG.on}});DG.on=!DG.on;toast(DG.on?'Forwarding resumed':'Forwarding paused. New emails will not be stored.');render()}catch(e){toast('Could not change that. Try again.')}}
+function dgCad(k,on){S.settings.digestCadence={morning:true,mid:true,eod:true,...(S.settings.digestCadence||{}),[k]:on};save();render()}
+function dgEmailPref(on){S.settings.digestEmail=on;save();render()}
+async function dgPatch(id,body){try{await api('inbound_emails?id=eq.'+id,{method:'PATCH',body,prefer:'return=minimal'});const e=DG.emails.find(x=>x.id===id);if(e)Object.assign(e,body);return true}catch(er){toast('Could not save that. Check your connection and try again.');return false}}
+async function dgAnswerMark(id){if(blocked())return;if(await dgPatch(id,{state:'answered'}))render()}
+async function dgDismiss(id){if(blocked())return;if(await dgPatch(id,{state:'dismissed'}))toast('Removed from the digest')||render()}
+async function dgLink(id){if(blocked())return;const v=($('#dg-l-'+id)||{}).value;const s=S.shipments.find(x=>String(x.id)===String(v));if(!s||!s.uid){toast('Pick a shipment first');return}
+ const e=DG.emails.find(x=>x.id===id);if(!(await dgPatch(id,{shipment_id:s.uid,match_how:'manual'})))return;
+ try{const d=dgDraft({...e,shipment_id:s.uid,match_how:'manual'},s);const old=DG.drafts[id];if(old&&old.status==='draft'){await api('email_drafts?id=eq.'+old.id,{method:'PATCH',body:{shipment_id:s.uid,body:d.body,confidence_flags:d.flags},prefer:'return=minimal'});Object.assign(old,{shipment_id:s.uid,body:d.body,confidence_flags:d.flags})}}catch(er){}
+ s.tl.unshift({by:S.user.email,ts:Date.now(),type:'rep',text:'Forwarded email linked by '+S.user.name+': "'+String(e.subject||'').slice(0,90)+'".'});save();toast('Linked to '+s.ref);render()}
+function dgOpenShip(id){const s=S.shipments.find(x=>x.uid===id);if(s){go('shipments');openShip(s.id)}}
+function dgDraftOpen(id){const e=DG.emails.find(x=>x.id===id);if(!e)return;const s=dgShip(e),saved=DG.drafts[id];
+ const fresh=dgDraft(e,s),useSaved=saved&&saved.status!=='draft',d=useSaved?{body:saved.body,flags:saved.confidence_flags||{}}:fresh;
+ V.dgd={id,flags:d.flags,state:saved?saved.status:'draft'};const fl=dgFlagChips(d.flags),has=Object.keys(d.flags).some(k=>d.flags[k]&&DG_FLAG[k]);
+ openModal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h2>Reply draft</h2><button class="icon-btn" style="border:0;box-shadow:none" aria-label="Close" onclick="closeModal()">${icon('x')}</button></div>
+ <p class="xs mute" style="margin:6px 0 10px">To ${esc(e.sender)} · Re: ${esc(e.subject)}</p>
+ ${fl?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${fl}</div>`:''}
+ <textarea id="dg-body" style="min-height:240px" ${useSaved&&saved.status==='approved'?'':''}>${esc(d.body)}</textarea>
+ <p class="xs mute" style="margin:8px 0">Written only from what the board shows now. Manifest never sends this. You send it from your own email.</p>
+ ${has?`<label class="sm" style="display:flex;gap:8px;align-items:flex-start;margin:10px 0"><input type="checkbox" id="dg-ok" onchange="$('#dg-ap').disabled=!this.checked" ${saved&&saved.status==='approved'?'checked':''}> <span>I checked the flags above and the draft is right.</span></label>`:''}
+ <div id="dg-st" class="xs" style="margin-bottom:10px">${saved&&saved.status==='approved'?'<b>Approved</b> '+(saved.approved_at?new Date(saved.approved_at).toLocaleString():'')+'. Copy it or open it in your email app.':saved&&saved.status==='copied'?'Copied before. Not sent by Manifest.':'Not approved yet.'}</div>
+ <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" onclick="dgCopy()">Copy draft</button><button class="btn" onclick="dgMailto()">Open in email app</button><button class="btn" id="dg-ap" onclick="dgApprove()" ${has&&!(saved&&saved.status==='approved')?'disabled':''}>Approve draft</button></div>`)}
+async function dgSaveDraft(status){const d=V.dgd;if(!d)return false;const e=DG.emails.find(x=>x.id===d.id),body=($('#dg-body')||{}).value||'';if(!e)return false;
+ const patch={body,confidence_flags:d.flags,status,shipment_id:e.shipment_id||null};if(status==='approved')patch.approved_at=new Date().toISOString();
+ try{const old=DG.drafts[d.id];if(old){if(old.status==='approved'&&status==='copied')delete patch.status;await api('email_drafts?id=eq.'+old.id,{method:'PATCH',body:patch,prefer:'return=minimal'});Object.assign(old,patch)}
+  else{const r=await api('email_drafts',{method:'POST',body:{owner:WSID(),inbound_email_id:d.id,...patch},prefer:'return=representation'});if(r&&r[0])DG.drafts[d.id]=r[0]}
+  return true}catch(er){toast('Could not save the draft status. The text is still on screen.');return false}}
+async function dgCopy(){if(blocked())return;const t=($('#dg-body')||{}).value||'';await dgSaveDraft('copied');copy(t);const s=$('#dg-st');if(s)s.textContent='Copied. Not sent by Manifest.'}
+async function dgMailto(){if(blocked())return;const d=V.dgd,e=d&&DG.emails.find(x=>x.id===d.id);if(!e)return;const t=($('#dg-body')||{}).value||'';await dgSaveDraft('copied');
+ const to=((/<([^>]+)>/.exec(e.sender)||[])[1]||e.sender||'').trim(),sub=/^re:/i.test(e.subject||'')?e.subject:'Re: '+(e.subject||'');
+ location.href='mailto:'+encodeURIComponent(to).replace(/%40/g,'@')+'?subject='+encodeURIComponent(sub)+'&body='+encodeURIComponent(t)}
+async function dgApprove(){if(blocked())return;if(await dgSaveDraft('approved')){const s=$('#dg-st');if(s)s.innerHTML='<b>Approved</b> by '+esc(S.user.name)+'. Copy it or open it in your email app. Nothing is sent by Manifest.';toast('Draft approved')}}
+function dgSummary(list){const o={total:list.length,answered_by_board:0,exceptions:0,doc_requests:0,unmatched:0};list.forEach(e=>{const s=dgShip(e);if(!s)o.unmatched++;if(e.intent==='doc_request')o.doc_requests++;if(s&&dgExc(s))o.exceptions++;if(dgAnswered(e,s))o.answered_by_board++});return o}
+async function dgRun(){if(blocked()||DG.busy)return;DG.busy=true;render();
+ try{const last=DG.digests[0],start=last?Date.parse(last.period_end):Date.now()-DAY;const list=DG.emails.filter(e=>Date.parse(e.received_at)>=start&&e.state!=='dismissed');
+  const row={owner:WSID(),period_start:new Date(start).toISOString(),period_end:new Date().toISOString(),status:'ready',summary_json:dgSummary(list)};
+  const r=await api('email_digests',{method:'POST',body:row,prefer:'return=representation'});DG.digests.unshift((r&&r[0])||row);await dgLoad();toast(list.length?'Digest ready: '+list.length+' email'+(list.length===1?'':'s'):'Nothing new since the last digest')}
+ catch(e){toast('Could not run the digest. Check your connection and try again.')}
+ DG.busy=false;render()}
+function dgCard(e,un){const s=dgShip(e),d=DG.drafts[e.id],flags=(d&&d.confidence_flags)||{},fl=s?dgFlagChips({exception_row:dgExc(s),billing_dispute:e.intent==='billing_dispute',partial_match:e.match_how==='partial'}):'';
+ const refs=(e.refs||[]).map(r=>`<span class="chip" style="padding:2px 9px;font-size:12px;cursor:default">${esc(r.value)}</span>`).join(' ');
+ const ds=d&&d.status==='approved'?' <span class="badge b-green">Approved</span>':d&&d.status==='copied'?' <span class="badge b-gray">Copied</span>':'';
+ const can=curRole()!=='viewer';
+ return`<div class="card" style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div style="min-width:0"><b>${esc(String(e.sender||'').replace(/<[^>]*>/g,'').trim()||e.sender)}</b> <span class="badge b-gray">${DG_ROLE[e.sender_role_guess]||'Unknown sender'}</span> <span class="xs mute">${esc(DG_INT[e.intent]||'')} · ${esc(dgAgo(Date.parse(e.received_at)))}</span></div>${s?`<div>${badge(s.status)} ${dgStale(s)?'<span class="badge b-amber">Status over 24h old</span>':''}</div>`:''}</div>
+ <div class="sm" style="margin:6px 0 2px"><b>${esc(e.subject||'(no subject)')}</b></div><div class="sm mute" style="margin-bottom:8px">${esc(e.snippet||'')}</div>
+ <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px">${s?`<a class="chip" style="padding:2px 9px;font-size:12px" href="javascript:dgOpenShip('${e.shipment_id}')">${esc(s.ref)}</a>`:''}${refs}${fl}${ds}</div>
+ <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri sm" onclick="dgDraftOpen('${e.id}')">Draft reply</button>${s?`<button class="btn sm" onclick="dgOpenShip('${e.shipment_id}')">Open shipment</button>`:''}${can?`<button class="btn sm" onclick="dgAnswerMark('${e.id}')">Mark answered</button><button class="btn sm" onclick="dgDismiss('${e.id}')">Not shipment related</button>`:''}</div></div>`}
+function dgUnCard(e){const live=S.shipments.filter(s=>!s.archived&&s.uid),cand=(e.candidates||[]).map(id=>S.shipments.find(s=>s.uid===id)).filter(Boolean),can=curRole()!=='viewer';
+ const opts=[...cand,...live.filter(s=>!cand.includes(s))];
+ return`<div class="card" style="margin-bottom:10px"><div class="sm"><b>${esc(String(e.sender||'').replace(/<[^>]*>/g,'').trim()||e.sender)}</b> <span class="xs mute">${esc(DG_INT[e.intent]||'')} · ${esc(dgAgo(Date.parse(e.received_at)))}</span></div>
+ <div class="sm" style="margin:4px 0 2px"><b>${esc(e.subject||'(no subject)')}</b></div><div class="sm mute" style="margin-bottom:8px">${esc(e.snippet||'')}</div>
+ ${e.match_how==='ambiguous'?'<div class="xs" style="margin-bottom:8px"><span class="badge b-amber">Matched more than one shipment. Pick the right one.</span></div>':''}
+ ${can?`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select id="dg-l-${e.id}" aria-label="Shipment" style="flex:1;min-width:180px;width:auto"><option value="">Link to a shipment…</option>${opts.map(s=>`<option value="${s.id}">${cand.includes(s)?'Suggested: ':''}${esc(s.ref)} · ${esc(s.supplier||'')}</option>`).join('')}</select><button class="btn pri sm" onclick="dgLink('${e.id}')">Link</button><button class="btn sm" onclick="dgDraftOpen('${e.id}')">Draft reply</button><button class="btn sm" onclick="dgDismiss('${e.id}')">Not shipment related</button></div>`:''}</div>`}
+function dgSetup(open){return`<details class="card" style="margin-bottom:14px" ${open?'open':''}><summary style="cursor:pointer;font-weight:600">How to forward emails here</summary>
+ <div class="sm" style="margin-top10px">
+ <p><b>Outlook:</b> Settings, Mail, Rules, Add new rule. Condition: for example "Subject includes PO-" or "From" your clients. Action: "Forward to" your digest address above. Save.</p>
+ <p><b>Gmail:</b> Settings, See all settings, Forwarding and POP/IMAP, Add a forwarding address, paste your digest address. Google sends a confirmation email to it. That email appears in this digest within about 5 minutes: open it, copy the code, and confirm in Gmail. Then create a filter (Settings, Filters and blocked addresses) and tick "Forward it to".</p>
+ <p><b>Any email:</b> you can also forward single emails by hand, or add the digest address in BCC when you reply to a client.</p>
+ <p class="mute xs">Only emails sent to this address are read. Manifest stores the sender, subject and the text of the message, not the full headers. It never sends anything for you.</p></div></details>`.replace('margin-top10px','margin-top:10px')}
+function vDigest(){
+ if(!DG.loaded&&!DG.loading&&!DG.err)setTimeout(dgLoad,0);
+ const head=`<div class="topbar"><h1>Email Digest</h1><div style="display:flex;gap:8px">${DG.loaded&&DG.slug&&curRole()!=='viewer'?`<button class="btn pri" onclick="dgRun()" ${DG.busy?'disabled':''}>${DG.busy?'Running…':'Run digest now'}</button>`:''}</div></div>`;
+ if(DG.err==='setup')return head+`<div class="card"><b>One setup step is missing</b><p class="sm mute" style="margin:6px 0 0">The Email Digest tables are not in your database yet. Run <b>schema23.sql</b> once in the Supabase SQL editor, then reload this page.</p><div style="margin-top:12px"><button class="btn" onclick="DG.err='';DG.loaded=false;render()">Check again</button></div></div>`;
+ if(DG.err)return head+`<div class="card"><b>${DG.err==='offline'?'You are offline':'Could not load the digest'}</b><p class="sm mute" style="margin:6px 0 12px">${DG.err==='offline'?'Check your connection and try again.':'Something went wrong on our side. Try again in a moment.'}</p><button class="btn" onclick="DG.err='';DG.loaded=false;render()">Try again</button></div>`;
+ if(!DG.loaded)return head+`<div class="card"><div class="sm mute">Loading your digest…</div></div>`;
+ const can=curRole()!=='viewer',own=curRole()==='owner';
+ if(!DG.slug)return head+`<div class="card"><b>Turn emails into a to-do list</b><p class="sm mute" style="margin:6px 0 12px">Forward the follow-up emails you get from clients, customs agents and carriers to a private Manifest address. Manifest links each one to its shipment, ranks what needs a reply, and writes a draft answer from your board. You always send the reply yourself.</p>${own?'<button class="btn pri" onclick="dgTurnOn()">Turn on Email Digest</button>':'<p class="sm mute">Ask the workspace owner to turn it on.</p>'}</div>`+dgSetup(false);
+ const live=DG.emails.filter(e=>e.state!=='dismissed'),sum=dgSummary(live);
+ const un=live.filter(e=>!dgShip(e)&&e.state!=='answered'),linked=live.filter(e=>dgShip(e)||e.state==='answered');
+ const done=linked.filter(e=>dgAnswered(e,dgShip(e))),act=linked.filter(e=>!dgAnswered(e,dgShip(e)));
+ const tile=(n,l)=>`<div class="card" style="flex:1;min-width:110px;padding:12px"><div style="font-size:22px;font-weight:700">${n}</div><div class="xs mute">${l}</div></div>`;
+ const cad={morning:true,mid:true,eod:true,...(S.settings.digestCadence||{})},ld=DG.digests[0];
+ const grp=(k,t)=>{const l=act.filter(e=>e.urgency===k);return l.length?`<h3 style="font-size:14px;margin:16px 0 8px">${t} <span class="mute">· ${l.length}</span></h3>`+l.map(e=>dgCard(e)).join(''):''};
+ const alias=`<div class="card" style="margin-bottom:14px"><div class="xs mute" style="margin-bottom:6px">Your forwarding address</div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input type="text" readonly value="${esc(dgAlias())}" style="flex:1;min-width:220px" onclick="this.select()" aria-label="Forwarding address"><button class="btn" onclick="copy('${esc(dgAlias())}')">Copy</button>${can?`<button class="btn" onclick="dgPause()">${DG.on?'Pause forwarding':'Resume forwarding'}</button>`:''}</div>
+ ${DG.on?'':'<p class="xs" style="margin:8px 0 0"><span class="badge b-amber">Paused</span> New emails are not being stored.</p>'}
+ <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;align-items:center"><span class="xs mute">Digest times (your time zone)</span>${DG_CAD.map(([k,l,h])=>`<label class="sm" style="display:flex;gap:6px;align-items:center"><input type="checkbox" ${cad[k]?'checked':''} ${can?'':'disabled'} onchange="dgCad('${k}',this.checked)"> ${l} ${h}</label>`).join('')}<label class="sm" style="display:flex;gap:6px;align-items:center"><input type="checkbox" ${S.settings.digestEmail!==false?'checked':''} ${can?'':'disabled'} onchange="dgEmailPref(this.checked)"> Email me the digest</label></div>
+ ${ld?`<p class="xs mute" style="margin:10px 0 0">Last digest: ${new Date(ld.period_end).toLocaleString()} · ${(ld.summary_json||{}).total||0} email${((ld.summary_json||{}).total||0)===1?'':'s'}</p>`:''}</div>`;
+ const empty=!live.length?`<div class="card" style="margin-bottom:14px"><div class="empty"><b>Nothing forwarded yet</b>Forward an email to your address above. It shows up here within about 5 minutes, linked to its shipment.</div></div>`:'';
+ return head+alias+`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">${tile(sum.total,'Emails')}${tile(sum.answered_by_board,'Answered by the board')}${tile(sum.exceptions,'On exceptions')}${tile(sum.doc_requests,'Document requests')}${tile(sum.unmatched,'Not linked')}</div>`+dgSetup(!live.length)+empty+
+ (live.length?`<h2 style="font-size:16px;margin:8px 0">Needs a reply <span class="mute">· ${act.length}</span></h2>${act.length?grp('high','Urgent')+grp('normal','Normal')+grp('low','Low'):'<div class="card sm mute" style="margin-bottom:10px">Nothing needs a reply right now.</div>'}
+ <details style="margin:16px 0" ${''}><summary style="cursor:pointer;font-weight:600">Already answered by the board <span class="mute">· ${done.length}</span></summary><div class="sm mute" style="margin:6px 0 10px">Status questions where the shipment was updated in the last 24 hours and has no exception. Check them quickly if you like.</div>${done.length?done.map(e=>dgCard(e)).join(''):'<div class="sm mute">None.</div>'}</details>
+ <h2 style="font-size:16px;margin:8px 0">Needs linking <span class="mute">· ${un.length}</span></h2>${un.length?'<div class="sm mute" style="margin-bottom:10px">Manifest could not tell which shipment these are about, so it did not guess.</div>'+un.map(dgUnCard).join(''):'<div class="card sm mute">Everything is linked to a shipment.</div>'}`:'');
+}
 function vDir(){
  return`<div class="topbar"><div><h1>Contacts</h1><div class="sm mute">The transporters and suppliers you work with</div></div><button class="btn pri" onclick="editContact()">${icon('plus')}Add contact</button></div>
  <div class="card">${S.dir.length?`<div class="list">${S.dir.map(d=>{const r=delayRate(d),n=S.shipments.filter(s=>s.transporter===d.id&&!s.deletedAt).length;return`<div class="li"><div style="min-width:0"><div style="font-weight:600">${esc(d.name)} <span class="badge b-gray">${d.kind==='supplier'?'Supplier':'Transporter'}</span></div><div class="sm mute">${esc(d.email)}${d.phone?' · '+esc(d.phone):''}</div><div class="xs mute">Language: ${esc(d.lang)} · ${n} shipment${n===1?'':'s'}${r==null?'':' · Late '+r+'% of the time'}</div></div><button class="btn sm" onclick="editContact('${d.id}')">Edit</button></div>`}).join('')}</div>`:`<div class="empty"><b>No contacts yet</b>When you add a shipment, we'll save the transporter here for you.</div>`}</div>`}

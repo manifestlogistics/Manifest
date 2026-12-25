@@ -103,6 +103,7 @@ export function classify({ subject = '', body = '', from = '' }) {
   if (has(t, /\b(urgent\w*|asap|immediately|right away|today|escalat\w*|penalt\w*|demurrage|deadline|overdue|critical|emergency|final notice|!!)\b/) || (intent === 'delay_notice' && has(t, /\b(customs hold|missed|detained|accident)\b/))) urgency = 'high';
   else if (intent === 'other' && has(t, /\b(fyi|for your information|thanks|thank you|noted|no action)\b/)) urgency = 'low';
   else if (intent === 'other') urgency = 'low';
+  if (/forwarding confirmation|confirm (the )?forwarding|verification code/i.test(subject)) { intent = 'other'; urgency = 'high'; } // Gmail's one-time code mail: show it first
   const addr = addrOf(from), dom = addr.split('@')[1] || '', local = addr.split('@')[0] || '', sig = t.slice(-400);
   let role = 'unknown';
   if (has(local + ' ' + dom + ' ' + sig, /\b(accounts?|finance|billing|payables?|receivables?|accounting|ar@|ap@)\b/)) role = 'finance';
@@ -114,7 +115,7 @@ export function classify({ subject = '', body = '', from = '' }) {
 
 /* ---------- shipment facts for drafts and the board check ---------- */
 export const STATUS_LABEL = { pending: 'Awaiting reply', in_transit: 'In transit', on_track: 'On track', delayed: 'Delayed', customs_hold: 'Customs hold', delivered: 'Delivered', cancelled: 'Cancelled' };
-const ts = v => { const n = v ? Date.parse(v) : NaN; return Number.isFinite(n) ? n : 0; };
+const ts = v => { if (typeof v === 'number') return v; const n = v ? Date.parse(v) : NaN; return Number.isFinite(n) ? n : 0; };
 export function lastUpdated(ship) { const d = (ship && ship.data) || {}; return Math.max(ts(ship && ship.last_reply), ts(d.statusAt), ts(d.updatedAt)) || ts(ship && ship.created_at) || 0; }
 export const isException = ship => !!ship && (ship.status === 'delayed' || ship.status === 'customs_hold' || !!((ship.data || {}).review));
 export function isStale(ship, now) { const u = lastUpdated(ship); return !u || now - u > STALE_HOURS * HOUR; }
