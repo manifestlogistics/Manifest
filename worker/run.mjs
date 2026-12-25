@@ -4,6 +4,7 @@ import { makeAI, pickStatus } from './ai.mjs';
 import { WA_BUTTONS, normPhone } from './wa.mjs';
 import { demurrage, zonedStart, localParts, briefingText, inSendWindow } from './ops.mjs';
 import { LCODE } from './i18n.mjs';
+import { ingestEmail, slugFrom, runDigest, slotNow } from '../supabase/functions/_shared/digest.mjs';
 import { decrypt } from './secret.mjs';
 import { candidates, isLoginError } from './smtpauto.mjs';
 import { LIMITS, capOf, identOf, replyTag, effPlan, HR, LABELS, buildCheckin, tagFrom, cleanReply, classify, isAuto, isBounce, isSilent, needsReview, nextCheckin, agoText, validEmail, clean } from './lib.mjs';
@@ -153,7 +154,7 @@ export async function main(env, deps) {
   const gmail = env.GMAIL_USER, admin = env.ADMIN_EMAIL || gmail;
   const log = deps.log || console.log;
   const aiRead = deps.aiRead !== undefined ? deps.aiRead : makeAI(env); // null when no AI key is set
-  const stat = { replies: 0, bounces: 0, silent: 0, sent: 0, wa: 0, tickets: 0, errors: 0 };
+  const stat = { digest: 0, replies: 0, bounces: 0, silent: 0, sent: 0, wa: 0, tickets: 0, errors: 0 };
   const emails = {};
   const ownerEmail = async id => { if (!(id in emails)) { try { emails[id] = ((await db.user(id)) || {}).email || ''; } catch (e) { emails[id] = ''; } } return emails[id]; };
   const extra = {};
@@ -397,6 +398,12 @@ export async function main(env, deps) {
     };
     for (const m of await pendingMail()) {
       try {
+        const dslug = slugFrom(m); // a mail forwarded to the Email Digest address: store it for the digest instead of treating it as a transporter reply
+        if (dslug) {
+          const hd = m.headers || {};
+          await ingestEmail(db, { slug: dslug, from: m.from, subject: m.subject, text: m.text, message_id: m.messageId, date: m.date, headers: hd, references: hd.references || '', in_reply_to: hd['in-reply-to'] || '' }, now);
+          stat.digest++; await finish(m); continue;
+        }
         const tag = tagFrom(m);
         if (!tag) { await finish(m); continue; }
         const ship = (await db.get(`shipments?select=*&reply_token=like.${tag}*&limit=1`))[0];
@@ -414,6 +421,25 @@ export async function main(env, deps) {
       } catch (e) { stat.errors++; log('reply error:', e.message); }
     }
   }
+
+  /* 1a. Email Digest: at the morning, mid-day and end-of-day slots (workspace time zone) a digest is built and emailed to the alert addresses */
+  try {
+    const since = new Date(now - 48 * 36e5).toISOString();
+    const owners = [...new Set(((await db.get(`inbound_emails?select=owner&received_at=gte.${encodeURIComponent(since)}&limit=1000`)) || []).map(r => r.owner))];
+    for (const owner of owners) {
+      try {
+        const pr = ((await db.get(`profiles?select=settings,digest_on&id=eq.${owner}`)) || [])[0] || {}, st = (pr.settings && pr.settings.settings) || {};
+        if (pr.digest_on === false) continue;
+        const slot = slotNow(st.digestCadence, st.tzId, now); if (!slot) continue;
+        const prev = ((await db.get(`email_digests?select=period_end&owner=eq.${owner}&order=period_end.desc&limit=1`)) || [])[0];
+        if (prev && now - Date.parse(prev.period_end) < 50 * 60000) continue; // already done in this slot
+        const dg = await runDigest(db, owner, now); if (!dg) continue;
+        const sj = dg.summary_json || {}, to = (await alertTo(owner)).join(', ');
+        if (to && st.digestEmail !== false) await sendMail({ from: { name: 'Manifest digest', address: gmail }, to, subject: `Manifest email digest: ${sj.total} email${sj.total === 1 ? '' : 's'}${sj.unmatched ? `, ${sj.unmatched} to link` : ''}`, text: `Since the last digest you were forwarded ${sj.total} email${sj.total === 1 ? '' : 's'}.\n\nAnswered by the board: ${sj.answered_by_board}\nOn shipments with an exception: ${sj.exceptions}\nDocument requests: ${sj.doc_requests}\nNot linked to a shipment: ${sj.unmatched}\n\nReply drafts are ready. Nothing is sent for you.\nOpen the digest: ${site}/app/\n\nYou are getting this because Email Digest is on in Manifest.` });
+        stat.digest++;
+      } catch (e) { stat.errors++; log('digest error:', String(e.message).slice(0, 120)); }
+    }
+  } catch (e) { log('digest skipped (run schema23.sql):', String(e.message).slice(0, 100)); }
 
   /* 1b. WhatsApp replies (the webhook stores them in wa_inbox) */
   try {
