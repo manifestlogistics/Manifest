@@ -1005,21 +1005,40 @@ async function goStarter(){if(blocked())return;try{await api('rpc/choose_starter
 function wall(){const P=launchPlanOf(),adm=isAdmin();return`<div class="card" style="max-width:520px;margin:48px auto;text-align:center;padding:28px"><h2>Your bill is due</h2><p class="mute" style="margin:10px 0 18px">Your free period ended on 1 Jan, and the grace week has finished. Pay your ${esc(P.name)} bill to open your shipments again. Nothing was deleted. Everything is exactly where you left it.</p>${adm?`<button class="btn pri" style="width:100%" onclick="payBill()">Pay ${esc(P.name)} bill</button><p class="xs mute" style="margin:10px 0 14px">Use the code ${LAUNCH_CODE} at checkout for your launch discount.</p><button class="btn" style="width:100%" onclick="goStarter()">Continue on free Starter instead</button>`:'<p class="sm">Please ask the workspace owner to pay the bill.</p>'}</div>`}
 function banner(){const ph=launchPhase();if(ph==='due')return`<div class="banner" role="status"><span><b>Your ${esc(launchPlanOf().name)} bill is due.</b> Pay by 5 Jan to keep access. Use the code ${LAUNCH_CODE} for your launch discount.</span><button class="btn sm pri" onclick="payBill()">Pay bill</button></div>`;if(!S.health||S.health==='ok')return'';return`<div class="banner" role="status"><span><b>Emails are running slow right now.</b> Your update requests may arrive a little late. We'll keep trying.</span><button aria-label="Dismiss" onclick="S.health='ok';save();render()">${icon('x')}</button></div>`}
 /* ============ dashboard ============ */
+/* ===== Today: one list of everything that needs a person. Routine shipments stay in Shipments. ===== */
+const tdSnoozed=k=>{const u=(S.settings.snooze||{})[k];return !!u&&u>Date.now()};
+function tdSnooze(k){const o={...(S.settings.snooze||{})};Object.keys(o).forEach(x=>{if(o[x]<Date.now())delete o[x]});const d=new Date();d.setHours(24,0,0,0);o[k]=d.getTime();S.settings.snooze=o;save();toast('Hidden until tomorrow');render()}
+function tdWrap(k,html){return`<div>${html}<div class="xs" style="padding:0 14px 8px"><a href="javascript:tdSnooze('${k}')" class="mute">Hide until tomorrow</a></div></div>`}
+function tdDocsSoon(act,skip){return act.filter(s=>!skip.includes(s)&&!tdSnoozed('d'+s.id)&&ISODAY.test(s.portArrival||'')&&zonedStartMs(s.portArrival,tzO()[1])-Date.now()<3*DAY&&docNames(s).length-docCount(s)>0)}
+function tdMail(){
+ if(DG.err)return'';
+ if(!DG.loaded&&!DG.loading)setTimeout(dgLoad,0);
+ if(!DG.loaded||!DG.slug)return'';
+ const live=DG.emails.filter(e=>e.state!=='dismissed'),un=live.filter(e=>!dgShip(e)&&e.state!=='answered'),act=live.filter(e=>(dgShip(e)||e.state==='answered')&&!dgAnswered(e,dgShip(e))&&!tdSnoozed('m'+e.id)).sort((a,b)=>({high:0,normal:1,low:2}[a.urgency]-{high:0,normal:1,low:2}[b.urgency]));
+ if(!act.length&&!un.length)return'';
+ const row=e=>{const sh=dgShip(e);return tdWrap('m'+e.id,`<div class="li"><div style="min-width:0"><div style="font-weight:600">${esc(String(e.sender||'').replace(/<[^>]*>/g,'').trim()||e.sender)} ${e.urgency==='high'?'<span class="badge b-red">Urgent</span>':''} <span class="badge b-gray">${esc(DG_INT[e.intent]||'')}</span></div><div class="sm mute">${esc(e.subject||'')}${sh?' · '+esc(sh.ref):''}</div></div><div style="display:flex;gap:8px"><button class="btn sm pri" onclick="dgDraftOpen('${e.id}')">Draft reply</button></div></div>`)};
+ return`<h3 style="font-size:14px;margin:16px 0 6px">Emails to answer <span class="mute">· ${act.length}</span></h3>${act.length?`<div class="list">${act.slice(0,5).map(row).join('')}</div>`:''}${act.length>5?`<div class="sm" style="margin-top:6px"><a href="javascript:go('digest')">See all ${act.length} in Digest</a></div>`:''}${un.length?`<div class="sm" style="margin-top:8px">${un.length} forwarded email${un.length===1?'':'s'} could not be linked to a shipment. <a href="javascript:go('digest')">Link ${un.length===1?'it':'them'}</a></div>`:''}`}
+function todayCard(need,act){
+ const docs=tdDocsSoon(act,need),mail=tdMail(),routine=act.filter(s=>!need.includes(s)&&!docs.includes(s)).length,n=need.length+docs.length;
+ const docRow=s=>tdWrap('d'+s.id,`<div class="li"><div style="min-width:0"><div style="font-weight:600">${esc(s.ref)} <span class="badge b-amber">Documents missing</span></div><div class="sm mute">Arrives ${esc(niceDay(s.portArrival))}. ${docNames(s).length-docCount(s)} of ${docNames(s).length} documents are still missing.</div></div><div style="display:flex;gap:8px"><button class="btn sm" onclick="go('shipments');V.open=${s.id};V.dtab='documents';render()">Open</button></div></div>`);
+ return`<div class="card" style="margin-bottom:14px"><h2 style="margin-bottom:4px">Today</h2><p class="sm mute" style="margin-bottom:6px">${n?n+' shipment'+(n===1?'':'s')+' need'+(n===1?'s':'')+' you.':'No shipment needs you right now.'} Replies to check, carriers who are not answering, late or held shipments, demurrage, missing documents and emails to answer.</p>
+ ${n?`<div class="list">${need.map(s=>tdWrap('s'+s.id,attnRow(s))).join('')}${docs.map(docRow).join('')}</div>`:`<div class="empty"><b>Nothing to do on shipments.</b>Anything late, unclear or unanswered will show up here.</div>`}
+ ${mail}
+ ${routine?`<div class="sm mute" style="margin-top:14px">${routine} routine shipment${routine===1?' is':'s are'} on track and need nothing. <a href="javascript:go('shipments')">See them in Shipments</a></div>`:''}</div>`}
 function vDash(){
  const act=countedActive(),all=active();
  const delayed=act.filter(s=>s.status==='delayed'||s.status==='customs_hold').length;
  const pct=act.length?Math.round(delayed/act.length*100):0;
  const rs=all.filter(s=>s.respHrs!=null);const avg=rs.length?rs.reduce((a,s)=>a+s.respHrs,0)/rs.length:null;
  const needScore=s=>s.review?3:s.unresponsive?2:1;
- const need=act.filter(s=>s.review||s.unresponsive||(demInfo(s)&&demInfo(s).state!=='ok')||['delayed','customs_hold'].includes(s.status)||(s.status==='pending'&&Date.now()-s.last>DAY)).sort((a,b)=>needScore(b)-needScore(a));
+ const need=act.filter(s=>!tdSnoozed('s'+s.id)).filter(s=>s.review||s.unresponsive||(demInfo(s)&&demInfo(s).state!=='ok')||['delayed','customs_hold'].includes(s.status)||(s.status==='pending'&&Date.now()-s.last>DAY)).sort((a,b)=>needScore(b)-needScore(a));
  const urgent=need.some(s=>s.review||s.unresponsive);
  const mc=monthCount(),lim=plan().limit,h=new Date().getHours(),g=h<12?'Good morning':h<18?'Good afternoon':'Good evening';
  const first=esc((S.user.name||'there').split(' ')[0]);
  const actv=buckets(()=>true,14),wrn=buckets(e=>e.type==='warn',14),rpl=buckets(e=>e.type==='reply',14);
  const feed=all.flatMap(s=>s.tl.map(e=>({...e,ref:s.ref,id:s.id}))).sort((a,b)=>b.ts-a.ts).slice(0,6);
  const sum=act.length?`${act.length} shipment${act.length===1?'':'s'} in progress${need.length?`. ${need.length} ${need.length===1?'needs':'need'} your attention.`:'. Nothing needs you right now.'}`:'No shipments in progress yet.';
- const attnCard=` <div class="card" style="margin-bottom:14px"><h2 style="margin-bottom:4px">Needs your attention</h2><p class="sm mute" style="margin-bottom:6px">Replies to check, carriers who are not responding, late shipments and shipments held at customs.</p>
- ${need.length?`<div class="list">${need.map(attnRow).join('')}</div>`:`<div class="empty"><b>No action needed.</b>Anything late, unclear or unanswered will show up here.</div>`}</div>`;
+ const attnCard=todayCard(need,act);
  const ob=(!all.length||(!S.settings.obHide&&!obDone()))?obCard():'';
  return`<div class="hello" style="margin-bottom:14px"><h1>${g}, ${first}</h1><div class="sm mute" style="margin-top:2px">${sum} ${tzb()}</div></div>
  ${ob}${urgent?attnCard:''}
